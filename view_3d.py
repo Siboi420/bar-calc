@@ -4,7 +4,8 @@ Slab is drawn as a translucent prism (earcut-triangulated caps + side walls);
 bars are tubes at true diameter coloured per bar type. Controls: per-mesh
 show/hide checkboxes with legend, X/Y cut plane (verified clip semantics:
 pyvista's default invert keeps the side opposite the normal), slab opacity,
-camera reset. Geometry builds synchronously with a status label for large
+a stationary XYZ orientation-axes reference, and a reset-view button.
+Geometry builds synchronously with a status label for large
 scenes (shortcut: scenes stay under a few thousand bars; upgrade to a
 QThreadPool worker if a slab ever needs more).
 """
@@ -160,7 +161,7 @@ class Scene3D(QWidget):
         self._opacity_slider.setValue(50)
         self._opacity_slider.valueChanged.connect(self._apply_opacity)
 
-        reset_button = QPushButton("Reset camera", self)
+        reset_button = QPushButton("Reset view", self)
         reset_button.clicked.connect(self._reset_camera)
 
         self._legend = QListWidget(self)
@@ -195,6 +196,10 @@ class Scene3D(QWidget):
     def set_scene(self, slab: Slab, meshes: list[Mesh], result: CalculationResult) -> None:
         """Rebuild the whole 3D scene from a calculation result."""
         self.interactor.clear()
+        # Stationary XYZ orientation reference in the viewport corner
+        # (getattr indirection as in _reset_camera: untyped C-extension base).
+        add_axes = getattr(self.interactor, "add_axes")  # noqa: B009
+        add_axes(interactive=False)
         self._bar_sources.clear()
         self._mesh_checkboxes.clear()
         while self._mesh_layout.count():
@@ -300,7 +305,9 @@ class Scene3D(QWidget):
             self._slab_actor.prop.opacity = value / 100.0
 
     def _reset_camera(self) -> None:
+        """Restore the default isometric view, refitted to the scene."""
         # getattr indirection + noqa: the checker cannot bind BasePlotter
         # methods through QtInteractor's untyped C-extension base class.
+        self.interactor.camera_position = "iso"
         reset = getattr(self.interactor, "reset_camera")  # noqa: B009
         reset()

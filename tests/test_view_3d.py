@@ -1,10 +1,32 @@
-"""Pure-geometry tests for the 3D builders (no render window needed)."""
+"""Tests for the 3D tab: pure-geometry builders plus offscreen Scene3D
+widget tests (no display needed).
+"""
+import gc
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+from pyvista import _vtk
 
 from calc import calculate_bars
 from cli import case1_inputs
 from model import Mesh
-from view_3d import build_bar_lines, build_slab_mesh, earcut_triangles, truncate_for_cut
+from view_3d import (
+    Scene3D,
+    build_bar_lines,
+    build_slab_mesh,
+    earcut_triangles,
+    truncate_for_cut,
+)
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    yield app
 
 
 def test_earcut_l_shape_area():
@@ -86,3 +108,37 @@ def test_truncate_cut_through_hooked_bars():
     half = truncate_for_cut(lines, "Y", 2.0)
     assert 0 < half.n_cells < lines.n_cells
     assert half.points[:, 1].max() <= 2.0 + 1e-9
+
+
+def test_scene3d_stationary_axes_reference(qapp):
+    """set_scene installs a non-interactive XYZ orientation widget in a corner."""
+    slab, meshes = case1_inputs()
+    result = calculate_bars(slab, meshes)
+    before = {id(o) for o in gc.get_objects()
+              if isinstance(o, _vtk.vtkOrientationMarkerWidget)}
+    scene = Scene3D()
+    scene.set_scene(slab, meshes, result)
+    new = [o for o in gc.get_objects()
+           if isinstance(o, _vtk.vtkOrientationMarkerWidget) and id(o) not in before]
+    assert len(new) == 1
+    widget = new[0]
+    assert widget.GetEnabled() == 1
+    assert widget.GetInteractive() == 0  # stationary: not user-draggable
+    x0, y0, x1, y1 = widget.GetViewport()
+    assert (x1 - x0) <= 0.25 and (y1 - y0) <= 0.25  # corner widget, not scene geometry
+
+
+def test_scene3d_reset_view_restores_iso(qapp):
+    """Reset view puts the camera back to the default isometric orientation."""
+    slab, meshes = case1_inputs()
+    result = calculate_bars(slab, meshes)
+    scene = Scene3D()
+    scene.set_scene(slab, meshes, result)
+    interactor = scene.interactor
+    interactor.camera_position = "xy"  # simulate a user-rotated view
+    scene._reset_camera()
+    cam = interactor.camera
+    direction = np.array(cam.focal_point) - np.array(cam.position)
+    direction = direction / np.linalg.norm(direction)
+    assert np.allclose(np.abs(direction), np.full(3, 3.0 ** -0.5), atol=1e-6)
+    assert np.allclose(cam.up, (0.0, 0.0, 1.0), atol=1e-6)

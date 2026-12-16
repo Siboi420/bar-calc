@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 56 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 58 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -30,7 +30,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params |
 | reinf_view.py | Reinforcement tab: bar library + mesh table (Spacing / No. bars modes, custom hook + bend 2 lengths) |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
-| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs) |
+| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
 | project_io.py | JSON save/load (SI units, PROJECT_VERSION = 4; older versions load with the new fields = None) |
 | export.py | CSV/XLSX writers (openpyxl) |
@@ -84,6 +84,16 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   `view_3d.set_scene` runs only when the 3D tab is already active or gets
   selected (`main_window._flush_scene`). Don't call `set_scene` directly from
   `_recalculate` again — that rebuild on every edit was the lag cause.
+- 3D orientation reference: `set_scene` adds a stationary (non-interactive)
+  XYZ widget in the viewport corner via `interactor.add_axes(interactive=False)`
+  after `interactor.clear()`; add_axes self-replaces a stale widget, so it is
+  safe on every rebuild. "Reset view" (`_reset_camera`) sets
+  `camera_position = "iso"` before `reset_camera()` — it restores the default
+  isometric orientation, not just a re-fit of the current one.
+- QtInteractor has no public `axes_widget` attribute (pyvista stores the widget
+  on an internal Renderer); the offscreen tests in tests/test_view_3d.py find
+  the widget by diffing `gc.get_objects()` for `vtkOrientationMarkerWidget`
+  instances around `set_scene`.
 
 ## Geometry canvas specifics
 
