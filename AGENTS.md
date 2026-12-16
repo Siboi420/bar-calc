@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 30 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 34 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -54,11 +54,20 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   crosshair, dimension line) is drawn in device pixels in `drawForeground` via
   `painter.worldTransform()` so it stays constant-size at any zoom.
 - Hit radius is pixel-based: `HIT_RADIUS_PX / transform().m11()` in scene units.
-- Grid is LOD: `_grid_step()` doubles the step until each axis has at most
-  `MAX_GRID_LINES` (300) lines, so zoomed-out repaints stay ~1-2 ms instead of
-  70-150 ms. Don't remove the cap — it was the viewport-lag fix.
+- Black CAD look: bg `#000000` + green edges (`EDGE_COLOR`) is the intended
+  look — don't "restore" the grid. The 100 mm snap still runs on `GRID_M`
+  (invisible logic); only the visual grid was removed.
+- Drawing mode: a left-click on empty space enters it (the entering click also
+  places the point); Esc pauses it (crosshair/dimension/HUD hidden, typed
+  digits cleared); the next click resumes appending. While drawing, type a
+  distance in mm + Enter to place an exact (unsapped) vertex along the
+  crosshair direction — falls back to last-segment extension, then +X.
+  Distance-entry appends go through `append_vertex`, so they are undoable.
 - Tests issue synthetic mouse events at 20 px/m (`_canvas_with_points`); the
-  docstring there explains the pixel-rounding budget.
+  docstring there explains the pixel-rounding budget. Key events are built as
+  `QKeyEvent(type, key, NoModifier, "*")` and dispatched straight to
+  `canvas.keyPressEvent` (offscreen, no focus needed); the canvas reads key
+  codes, not text.
 - Undo history: canvas edits only; `set_points()` (import/load) clears it.
 
 ## Git
