@@ -24,6 +24,7 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
@@ -31,8 +32,11 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsView,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -116,6 +120,12 @@ class GeometryCanvas(QGraphicsView):
         self.ortho_mode = False
         self._drawing = False     # drawing mode: crosshair / dimension / HUD shown
         self._dist_buf = ""       # typed distance in mm, committed on Enter
+        # Middle-drag pan: anchor + scrollbar values at press. Panning moves
+        # the scrollbars (Qt's ScrollHandDrag mechanism); when the scene fits
+        # the viewport they are inactive, so panning no-ops there.
+        self._pan_anchor: QPointF | None = None
+        self._pan_h0 = 0
+        self._pan_v0 = 0
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setBackgroundBrush(QColor("#000000"))
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -322,6 +332,11 @@ class GeometryCanvas(QGraphicsView):
         return min(candidates, key=lambda c: (c.x() - cursor.x()) ** 2 + (c.y() - cursor.y()) ** 2)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._pan_anchor = event.position()
+            self._pan_h0 = self.horizontalScrollBar().value()
+            self._pan_v0 = self.verticalScrollBar().value()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             scene_pos = self.mapToScene(event.position().toPoint())
             index = self._handle_at(scene_pos)
@@ -352,6 +367,13 @@ class GeometryCanvas(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._pan_anchor is not None:
+            pos = event.position()
+            dx = pos.x() - self._pan_anchor.x()
+            dy = pos.y() - self._pan_anchor.y()
+            self.horizontalScrollBar().setValue(self._pan_h0 - int(dx))
+            self.verticalScrollBar().setValue(self._pan_v0 - int(dy))
+            return
         scene_pos = self.mapToScene(event.position().toPoint())
         if self._drag_index is None:
             self._cursor = scene_pos
@@ -405,6 +427,9 @@ class GeometryCanvas(QGraphicsView):
         self._zoom = new_zoom
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.MiddleButton and self._pan_anchor is not None:
+            self._pan_anchor = None
+            return
         if event.button() == Qt.MouseButton.LeftButton and self._drag_index is not None:
             self._drag_index = None
             self.changed.emit()
@@ -542,21 +567,35 @@ class GeometryPanel(QWidget):
                                     "ortho-aware); type a distance in mm + Enter to place "
                                     "the next vertex along the crosshair; Esc exits drawing "
                                     "mode. Drag moves; right-click deletes; double-click "
-                                    "edits numerically; Shift = orthogonal; wheel = zoom; "
-                                    "Ctrl+Z = undo.")
+                                    "edits numerically; Shift = orthogonal; middle-drag = "
+                                    "pan; wheel = zoom; Ctrl+Z = undo.")
+        self._points_table = QTableWidget(0, 3)
+        self._points_table.setHorizontalHeaderLabels(["#", "X (mm)", "Y (mm)"])
+        self._points_table.verticalHeader().setVisible(False)
+        self._points_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch)
+        self._points_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._points_table.setMinimumWidth(260)
+        self._points_table.setMaximumHeight(200)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.canvas, stretch=1)
         layout.addLayout(entry_row)
         layout.addLayout(params)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self._points_table)   # point table: bottom left
+        side = QVBoxLayout()
         info_row = QHBoxLayout()
         info_row.addWidget(self._area_label)
         info_row.addWidget(self._perimeter_label)
         info_row.addStretch(1)
-        layout.addLayout(info_row)
-        layout.addWidget(self._status_label)
+        side.addLayout(info_row)
+        side.addWidget(self._status_label)
+        bottom.addLayout(side, stretch=1)
+        layout.addLayout(bottom)
 
         self.canvas.changed.connect(self.refresh)
+        self.canvas.changed.connect(self._refresh_points_table)
         self.canvas.readout.connect(self._status_label.setText)
         for spin in (self._thickness, self._cover_bottom, self._cover_top):
             spin.valueChanged.connect(self._on_param_changed)
@@ -596,6 +635,15 @@ class GeometryPanel(QWidget):
         polygon = Polygon(self.canvas.points_m)
         self._area_label.setText(f"Area: {polygon.area:.2f} m²")
         self._perimeter_label.setText(f"Perimeter: {polygon.length:.2f} m")
+
+    def _refresh_points_table(self) -> None:
+        """Mirror the outline vertices into the bottom-left table (mm)."""
+        points = self.canvas.points_m
+        self._points_table.setRowCount(len(points))
+        for i, (x, y) in enumerate(points):
+            self._points_table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
+            self._points_table.setItem(i, 1, QTableWidgetItem(f"{m_to_mm(x):.0f}"))
+            self._points_table.setItem(i, 2, QTableWidgetItem(f"{m_to_mm(y):.0f}"))
 
     # ------------------------------------------------------------ actions
 

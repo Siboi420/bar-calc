@@ -184,6 +184,37 @@ def test_ortho_off_keeps_raw_snapped_click(qapp) -> None:
     assert canvas.points_m[1][1] != 0.0   # not projected onto an axis
 
 
+# ------------------------------------------------------ middle-button pan
+
+def test_middle_button_pans_view(qapp) -> None:
+    """Middle-drag pans like Qt's hand tool: the scene follows the cursor,
+    so the scene point under a fixed pixel moves by -drag/scale. The drag
+    goes left/up because the scrollbars start at their minimum (view at the
+    content's left/top edge — panning further right/down is clamped, exactly
+    as Qt's ScrollHandDrag does)."""
+    canvas = _canvas_with_points([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)],
+                                 scale=100.0)   # scene overflows → scrollbars live
+    canvas.show()
+    qapp.processEvents()
+    before = canvas.mapToScene(QPoint(320, 240))
+    canvas.mousePressEvent(_click_event(QPointF(350, 250),
+                                        QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.MiddleButton))
+    canvas.mouseMoveEvent(_click_event(QPointF(300, 200),
+                                       QEvent.Type.MouseMove,
+                                       Qt.MouseButton.MiddleButton))
+    canvas.mouseReleaseEvent(_click_event(QPointF(300, 200),
+                                          QEvent.Type.MouseButtonRelease,
+                                          Qt.MouseButton.MiddleButton))
+    after = canvas.mapToScene(QPoint(320, 240))
+    # -50 px drag at 100 px/m → content moves 0.5 m; fixed pixel gains +0.5 m
+    assert abs(after.x() - before.x() - 0.5) < 1e-6
+    assert abs(after.y() - before.y() - 0.5) < 1e-6
+    assert canvas._pan_anchor is None
+    assert canvas._drag_index is None
+    assert len(canvas.points_m) == 3                  # nothing edited
+
+
 # ------------------------------------------------------- drawing mode / keys
 
 def test_esc_exits_drawing_mode(qapp) -> None:
@@ -403,6 +434,31 @@ def test_mesh_direction_side_are_dropdowns(qapp) -> None:
     parsed = panel.meshes
     assert [m.direction for m in parsed] == ["Y", "Y"]
     assert parsed[0].layer_side == "top"
+
+
+# ---------------------------------------------------------- points table
+
+def _cell(table, row: int, col: int) -> str:
+    item = table.item(row, col)
+    assert item is not None
+    return item.text()
+
+
+def test_points_table_lists_vertices(qapp) -> None:
+    """The bottom-left table mirrors the outline vertices in mm and follows
+    every edit (append/undo emit changed)."""
+    geo = GeometryPanel()
+    geo.canvas.append_vertex((0.0, 0.0))
+    geo.canvas.append_vertex((2.5, 1.0))
+    table = geo._points_table
+    assert table.rowCount() == 2
+    assert _cell(table, 0, 0) == "1"
+    assert _cell(table, 0, 1) == "0"
+    assert _cell(table, 0, 2) == "0"
+    assert _cell(table, 1, 1) == "2500"
+    assert _cell(table, 1, 2) == "1000"
+    geo.canvas.undo()
+    assert table.rowCount() == 1        # undo keeps the table in sync
 
 
 # ----------------------------------------------------------------- smoke
