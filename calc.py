@@ -10,8 +10,9 @@ Pipeline per mesh:
      is one bar (never a bounding box, short stubs are kept — an L-shaped slab
      yields multiple distinct lengths per direction).
   4. plan length = clipped length + extension at both ends; hooks add a straight
-     extension per end (factor × db, or an explicit mesh.hook_length_m override)
-     and subtract bend deductions; laps add lap_coefficient * db per lap.
+     extension per end (factor × db, or an explicit hook_length_m override)
+     and subtract bend deductions; an optional second bend repeats that at the
+     end of the hook leg; laps add lap_coefficient * db per lap.
   5. weight = cutting_length * unit_mass (unrounded); schedule rounds cutting
      lengths UP to 10 mm for fabrication but weights keep unrounded values.
 
@@ -114,17 +115,14 @@ def _clip_segments(poly: Polygon, start_m: Point, end_m: Point) -> list[tuple[Po
     return segments
 
 
-def _hook_extension_m(mesh: Mesh, db_m: float) -> float:
-    """Effective straight hook extension per hooked end.
+def _bend_extension_m(angle_deg: int, length_m: float | None, db_m: float) -> float:
+    """Effective straight leg length for one bend.
 
-    An explicit mesh.hook_length_m wins outright (no 65 mm floor); otherwise
-    factor × db, with the 180° hooks floored at 65 mm (SNI/ACI seismic hook).
+    An explicit length wins outright (no 65 mm floor); otherwise factor × db,
+    with 180° hooks floored at 65 mm (SNI/ACI seismic hook).
     """
-    if mesh.hook_length_m is not None:
-        return mesh.hook_length_m
-    angle_deg = mesh.hook_angle_deg
-    if angle_deg is None:
-        raise ValueError("hook_angle_deg is required for the formula hook length")
+    if length_m is not None:
+        return length_m
     extension = HOOK_EXTENSION_FACTOR_DB[angle_deg] * db_m
     return max(extension, HOOK_MIN_EXTENSION_M) if angle_deg == 180 else extension
 
@@ -148,9 +146,11 @@ def _hook_endpoint_m(ex: float, ey: float, out_x: float, out_y: float,
 
 def _bar_polyline_m(seg_start: Point, seg_end: Point, z_m: float,
                     mesh: Mesh, db_m: float) -> tuple[tuple[float, float, float], ...]:
-    """3D drawing polyline for one bar: hook leg -> extension end A ->
-    extension end B -> hook leg. Extension/hook points are omitted when those
-    inputs are 0/None; cutting and plan lengths are unaffected."""
+    """3D drawing polyline for one bar: [second bend] -> hook leg -> extension
+    end A -> extension end B -> hook leg -> [second bend]. The second bend
+    starts at the end of the hook leg, using the same direction convention.
+    Extension/hook points are omitted when those inputs are 0/None; cutting and
+    plan lengths are unaffected."""
     dx, dy = seg_end[0] - seg_start[0], seg_end[1] - seg_start[1]
     length = math.hypot(dx, dy)
     ux, uy = dx / length, dy / length
@@ -160,21 +160,30 @@ def _bar_polyline_m(seg_start: Point, seg_end: Point, z_m: float,
     b_x, b_y = seg_end[0] + ux * ext, seg_end[1] + uy * ext
     if mesh.hook_angle_deg is None:
         return ((a_x, a_y, z_m), (b_x, b_y, z_m))
-    leg_m = _hook_extension_m(mesh, db_m)
-    return (
-        _hook_endpoint_m(a_x, a_y, -ux, -uy, z_m, mesh.hook_angle_deg, leg_m, db_m, s_z),
-        (a_x, a_y, z_m),
-        (b_x, b_y, z_m),
-        _hook_endpoint_m(b_x, b_y, ux, uy, z_m, mesh.hook_angle_deg, leg_m, db_m, s_z),
-    )
+    leg_m = _bend_extension_m(mesh.hook_angle_deg, mesh.hook_length_m, db_m)
+    hook_a = _hook_endpoint_m(a_x, a_y, -ux, -uy, z_m, mesh.hook_angle_deg, leg_m, db_m, s_z)
+    hook_b = _hook_endpoint_m(b_x, b_y, ux, uy, z_m, mesh.hook_angle_deg, leg_m, db_m, s_z)
+    if mesh.bend2_angle_deg is not None:
+        leg2 = _bend_extension_m(mesh.bend2_angle_deg, mesh.bend2_length_m, db_m)
+        bend2_a = _hook_endpoint_m(hook_a[0], hook_a[1], -ux, -uy, hook_a[2],
+                                   mesh.bend2_angle_deg, leg2, db_m, s_z)
+        bend2_b = _hook_endpoint_m(hook_b[0], hook_b[1], ux, uy, hook_b[2],
+                                   mesh.bend2_angle_deg, leg2, db_m, s_z)
+        return (bend2_a, hook_a, (a_x, a_y, z_m), (b_x, b_y, z_m), hook_b, bend2_b)
+    return (hook_a, (a_x, a_y, z_m), (b_x, b_y, z_m), hook_b)
 
 
 def _cutting_length_m(clipped_len_m: float, mesh: Mesh, db_m: float, lap_coefficient_db: float) -> float:
     length = clipped_len_m + 2.0 * mesh.extend_into_support_m
     if mesh.hook_angle_deg is not None:
-        extension = _hook_extension_m(mesh, db_m)
+        extension = _bend_extension_m(mesh.hook_angle_deg, mesh.hook_length_m, db_m)
         deduction = BEND_DEDUCTION_FACTOR_DB[mesh.hook_angle_deg] * db_m
         length += 2.0 * (extension - deduction)  # hooks at both ends of the bar
+        if mesh.bend2_angle_deg is not None:
+            # Second bend starts at the end of the hook leg; same formula.
+            ext2 = _bend_extension_m(mesh.bend2_angle_deg, mesh.bend2_length_m, db_m)
+            ded2 = BEND_DEDUCTION_FACTOR_DB[mesh.bend2_angle_deg] * db_m
+            length += 2.0 * (ext2 - ded2)
     length += mesh.lap * lap_coefficient_db * db_m
     return length
 

@@ -40,6 +40,12 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.results_panel, "Results")
         tabs.setCurrentIndex(0)
         self.setCentralWidget(tabs)
+        self._tab_widget = tabs
+        # The 3D scene rebuilds only when the 3D tab is visible or opened;
+        # edits while on other tabs just mark it dirty (the lag fix).
+        self._scene_dirty = False
+        self._pending_scene: tuple | None = None
+        tabs.currentChanged.connect(self._on_tab_changed)
 
         self.setStatusBar(QStatusBar(self))
         self._error_label = QLabel("")
@@ -71,6 +77,8 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             self.reinf_panel.set_slab(None)
             self.view_3d.clear_scene()
+            self._scene_dirty = False
+            self._pending_scene = None
             self._error_label.setText(str(exc))
             return
         self._error_label.clear()
@@ -94,19 +102,38 @@ class MainWindow(QMainWindow):
         if not meshes:
             self.results_panel.clear()
             self.view_3d.clear_scene()
+            self._scene_dirty = False
+            self._pending_scene = None
             return
         result = calculate_and_show(slab, meshes, self.results_panel)
+        self._pending_scene = (slab, meshes, result)
+        self._scene_dirty = True
+        if self._tab_widget.currentIndex() == self._tab_widget.indexOf(self.view_3d):
+            self._flush_scene()
+
+    def _flush_scene(self) -> None:
+        """Rebuild the 3D scene from the pending calculation (once)."""
+        if not self._scene_dirty or self._pending_scene is None:
+            return
+        self._scene_dirty = False
+        slab, meshes, result = self._pending_scene
         try:
             self.view_3d.set_scene(slab, meshes, result)
         except (ValueError, RuntimeError) as exc:
             self.view_3d.clear_scene()
             self._error_label.setText(f"3D view: {exc}")
 
+    def _on_tab_changed(self, index: int) -> None:
+        if index == self._tab_widget.indexOf(self.view_3d):
+            self._flush_scene()
+
     def _new_project(self) -> None:
         self.geometry_panel.canvas.set_points([])
         self.reinf_panel.set_slab(None)
         self.results_panel.clear()
         self.view_3d.clear_scene()
+        self._scene_dirty = False
+        self._pending_scene = None
         self._error_label.clear()
         self._project_path = None
         self.setWindowTitle("bar-calc — RC rebar take-off")

@@ -224,6 +224,53 @@ def test_hook_length_must_be_positive() -> None:
         Mesh(direction="X", bar_type=d10, spacing_m=0.150, hook_length_m=0.0)
 
 
+def test_second_bend_cut_length_and_polyline() -> None:
+    """A second bend at the hook-leg end adds (leg - bend deduction) per end
+    like the first hook, and the drawing polyline gains two more points."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
+                cover_bottom_m=0.025, cover_top_m=0.025)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    db = 0.010
+    # 90° hook + 90° second bend, both at formula length: per end each adds
+    # (12db - 2db) = 0.100 m -> per bar 5.950 + 4 × 0.100.
+    mesh = Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                hook_angle_deg=90, bend2_angle_deg=90)
+    result = calculate_bars(slab, [mesh])
+    per_bar = 5.950 + 4 * (12 * db - 2 * db)
+    assert abs(result.grand_total_length_m - per_bar * 27) < 1e-3
+
+    inst = result.instances[0]
+    poly = inst.polyline_m
+    assert len(poly) == 6
+    # Second-bend points sit straight above the hook-leg ends (both 90°, bottom).
+    assert abs(poly[0][2] - poly[1][2] - 12 * db) < 1e-9
+    assert abs(poly[0][0] - poly[1][0]) < 1e-12
+    assert abs(poly[5][2] - poly[4][2] - 12 * db) < 1e-9
+
+
+def test_second_bend_custom_length() -> None:
+    """bend2_length_m overrides the second bend's formula leg; the bend
+    deduction still applies."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
+                cover_bottom_m=0.025, cover_top_m=0.025)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    db = 0.010
+    mesh = Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                hook_angle_deg=90, bend2_angle_deg=90, bend2_length_m=0.030)
+    result = calculate_bars(slab, [mesh])
+    per_bar = 5.950 + 2 * (12 * db - 2 * db) + 2 * (0.030 - 2 * db)
+    assert abs(result.grand_total_length_m - per_bar * 27) < 1e-3
+
+
+def test_second_bend_validation() -> None:
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    with pytest.raises(ValueError, match="bend2_angle_deg"):
+        Mesh(direction="X", bar_type=d10, spacing_m=0.150, bend2_angle_deg=90)
+    with pytest.raises(ValueError, match="bend2_length_m"):
+        Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+             hook_angle_deg=90, bend2_angle_deg=90, bend2_length_m=0.0)
+
+
 def test_hook_polyline_90_deg_bottom() -> None:
     """90° hook on a bottom mesh: the drawing polyline is hook leg -> A -> B
     -> hook leg, with vertical legs of 12 db pointing +z."""

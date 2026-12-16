@@ -19,7 +19,7 @@ def _sample_project() -> tuple[Slab, list[Mesh]]:
         Mesh(direction="X", bar_type=d10, spacing_m=0.150),
         Mesh(direction="Y", bar_type=BarType(name="D8", diameter_mm=8.0),
              spacing_m=0.200, layer_side="top", hook_angle_deg=135, lap=2, n_bars=30,
-        hook_length_m=0.050),
+        hook_length_m=0.050, bend2_angle_deg=90, bend2_length_m=0.040),
     ]
     return slab, meshes
 
@@ -46,6 +46,8 @@ def test_round_trip_preserves_every_field(tmp_path: Path) -> None:
         assert restored.lap == original.lap
         assert restored.n_bars == original.n_bars
         assert restored.hook_length_m == pytest.approx(original.hook_length_m)
+        assert restored.bend2_angle_deg == original.bend2_angle_deg
+        assert restored.bend2_length_m == pytest.approx(original.bend2_length_m)
 
 
 def test_v1_files_load_with_n_bars_none(tmp_path: Path) -> None:
@@ -67,6 +69,8 @@ def test_v1_files_load_with_n_bars_none(tmp_path: Path) -> None:
     assert len(meshes) == 1
     assert meshes[0].n_bars is None
     assert meshes[0].hook_length_m is None
+    assert meshes[0].bend2_angle_deg is None
+    assert meshes[0].bend2_length_m is None
 
 
 def test_missing_file_raises_runtime_error(tmp_path: Path) -> None:

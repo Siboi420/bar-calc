@@ -8,8 +8,8 @@ from pathlib import Path
 
 from model import BarType, Mesh, Slab
 
-PROJECT_VERSION = 3          # v3: Mesh.hook_length_m (custom hook leg); v1/v2 load with None
-SUPPORTED_VERSIONS = (1, 2, 3)
+PROJECT_VERSION = 4          # v4: Mesh.bend2_* (second bend); v1-v3 load with None
+SUPPORTED_VERSIONS = (1, 2, 3, 4)
 
 
 def save_project(path: str, slab: Slab, meshes: list[Mesh]) -> None:

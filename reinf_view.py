@@ -25,7 +25,8 @@ from units import m_to_mm, mm_to_m
 
 LIBRARY_COLUMNS = ["Name", "Diameter (mm)", "Unit mass kg/m (blank = auto)", "Colour"]
 MESH_COLUMNS = ["Direction", "Bar", "Mode", "Spacing (mm) / No. bars", "Cover (mm)",
-                "Side", "Layer", "Hook (deg)", "Hook len (mm)", "Extend (mm)", "Laps"]
+                "Side", "Layer", "Hook (deg)", "Hook len (mm)",
+                "Bend 2 (deg)", "Bend 2 len (mm)", "Extend (mm)", "Laps"]
 MODE_SPACING = "Spacing"
 MODE_COUNT = "No. bars"
 
@@ -172,8 +173,10 @@ class ReinforcementPanel(QWidget):
             layer = int(float(_cell_text(self._mesh_table, row, 6) or "0"))
             hook = _opt_float(_cell_text(self._mesh_table, row, 7))
             hook_len_mm = _opt_float(_cell_text(self._mesh_table, row, 8))
-            extend_mm = float(_cell_text(self._mesh_table, row, 9) or "0")
-            laps = int(float(_cell_text(self._mesh_table, row, 10) or "0"))
+            bend2 = _opt_float(_cell_text(self._mesh_table, row, 9))
+            bend2_len_mm = _opt_float(_cell_text(self._mesh_table, row, 10))
+            extend_mm = float(_cell_text(self._mesh_table, row, 11) or "0")
+            laps = int(float(_cell_text(self._mesh_table, row, 12) or "0"))
             meshes.append(Mesh(
                 direction=direction,
                 bar_type=self._library[bar_index],
@@ -184,6 +187,8 @@ class ReinforcementPanel(QWidget):
                 layer_index=layer,
                 hook_angle_deg=None if hook is None else int(hook),
                 hook_length_m=None if hook_len_mm is None else mm_to_m(hook_len_mm),
+                bend2_angle_deg=None if bend2 is None else int(bend2),
+                bend2_length_m=None if bend2_len_mm is None else mm_to_m(bend2_len_mm),
                 extend_into_support_m=mm_to_m(extend_mm),
                 lap=laps,
             ))
@@ -271,8 +276,12 @@ class ReinforcementPanel(QWidget):
         self._mesh_table.setItem(row, 7, QTableWidgetItem(hook))
         hook_len = "" if mesh.hook_length_m is None else f"{m_to_mm(mesh.hook_length_m):g}"
         self._mesh_table.setItem(row, 8, QTableWidgetItem(hook_len))
-        self._mesh_table.setItem(row, 9, QTableWidgetItem(f"{m_to_mm(mesh.extend_into_support_m):g}"))
-        self._mesh_table.setItem(row, 10, QTableWidgetItem(str(mesh.lap)))
+        bend2 = "" if mesh.bend2_angle_deg is None else str(mesh.bend2_angle_deg)
+        self._mesh_table.setItem(row, 9, QTableWidgetItem(bend2))
+        bend2_len = "" if mesh.bend2_length_m is None else f"{m_to_mm(mesh.bend2_length_m):g}"
+        self._mesh_table.setItem(row, 10, QTableWidgetItem(bend2_len))
+        self._mesh_table.setItem(row, 11, QTableWidgetItem(f"{m_to_mm(mesh.extend_into_support_m):g}"))
+        self._mesh_table.setItem(row, 12, QTableWidgetItem(str(mesh.lap)))
         self._updating = False
         self.preview()
 

@@ -537,6 +537,21 @@ def test_mesh_custom_hook_length_parses(qapp) -> None:
     assert panel.meshes[0].hook_length_m == pytest.approx(0.050)
 
 
+def test_mesh_second_bend_columns_parse(qapp) -> None:
+    """The Bend 2 angle/length columns round-trip into Mesh.bend2_*."""
+    panel = ReinforcementPanel()
+    slab, meshes = case1_inputs()
+    panel.set_slab(slab)
+    mesh = Mesh(direction="X", bar_type=meshes[0].bar_type, spacing_m=0.150,
+                hook_angle_deg=90, bend2_angle_deg=90, bend2_length_m=0.030)
+    panel.set_meshes([mesh])
+    assert _cell(panel._mesh_table, 0, 9) == "90"
+    assert _cell(panel._mesh_table, 0, 10) == "30"
+    parsed = panel.meshes[0]
+    assert parsed.bend2_angle_deg == 90
+    assert parsed.bend2_length_m == pytest.approx(0.030)
+
+
 # ---------------------------------------------------------- points table
 
 def _cell(table, row: int, col: int) -> str:
