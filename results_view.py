@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from calc import calculate_bars
 from export import write_csv, write_xlsx
 from model import CalculationResult, Mesh, Slab
+from units import m_to_mm
 
 SCHEDULE_COLUMNS = ["Mark", "Bar", "Diameter (mm)", "Cut length (m)",
                     "Quantity", "Total length (m)", "Total weight (kg)"]
@@ -28,8 +29,10 @@ class ResultsPanel(QWidget):
         self._result: CalculationResult | None = None
         self._meshes: list[Mesh] = []
 
-        self._schedule_table = QTableWidget(0, len(SCHEDULE_COLUMNS))
-        self._schedule_table.setHorizontalHeaderLabels(SCHEDULE_COLUMNS)
+        # Collapsible schedule: one top-level entry per mark (collapsed by
+        # default); expanding it lists the individual bars behind the mark.
+        self._schedule_table = QTreeWidget()
+        self._schedule_table.setHeaderLabels(SCHEDULE_COLUMNS)
         self._schedule_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
 
         self._subtotal_label = QLabel("No calculation yet.")
@@ -55,13 +58,27 @@ class ResultsPanel(QWidget):
     def show_result(self, result: CalculationResult, meshes: list[Mesh]) -> None:
         self._result = result
         self._meshes = meshes
-        self._schedule_table.setRowCount(len(result.rows))
-        for row, item in enumerate(result.rows):
-            values = [item.mark, item.bar_type_name, f"{item.diameter_mm:g}",
-                      f"{item.cutting_length_m:.3f}", str(item.quantity),
-                      f"{item.total_length_m:.2f}", f"{item.total_weight_kg:.2f}"]
-            for column, text in enumerate(values):
-                self._schedule_table.setItem(row, column, QTableWidgetItem(text))
+        self._schedule_table.clear()
+        by_mark: dict[str, list] = {}
+        for inst in result.instances:
+            by_mark.setdefault(inst.mark, []).append(inst)
+        for item in result.rows:
+            parent = QTreeWidgetItem([
+                item.mark, item.bar_type_name, f"{item.diameter_mm:g}",
+                f"{item.cutting_length_m:.3f}", str(item.quantity),
+                f"{item.total_length_m:.2f}", f"{item.total_weight_kg:.2f}"])
+            for inst in by_mark.get(item.mark, []):
+                # Bar position on the spacing axis (mm), so bars of one mark
+                # can be told apart once expanded.
+                pos_m = (inst.centreline_m[0][1] if inst.direction == "X"
+                         else inst.centreline_m[0][0])
+                child = QTreeWidgetItem([
+                    f"@ {inst.direction} {m_to_mm(pos_m):g} mm",
+                    inst.bar_type.name, f"{inst.bar_type.diameter_mm:g}",
+                    f"{inst.cutting_length_m:.3f}", "1",
+                    f"{inst.cutting_length_m:.2f}", f"{inst.weight_kg:.2f}"])
+                parent.addChild(child)
+            self._schedule_table.addTopLevelItem(parent)
         subtotal_lines = []
         for sub in result.subtotals:
             mesh = meshes[sub.mesh_index] if sub.mesh_index < len(meshes) else None
@@ -80,7 +97,7 @@ class ResultsPanel(QWidget):
 
     def clear(self) -> None:
         self._result = None
-        self._schedule_table.setRowCount(0)
+        self._schedule_table.clear()
         self._subtotal_label.setText("No calculation yet.")
         self._total_label.setText("")
 

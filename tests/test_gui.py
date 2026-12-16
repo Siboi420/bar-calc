@@ -29,6 +29,7 @@ from geometry_view import (
 from main_window import MainWindow
 from model import Mesh
 from reinf_view import ReinforcementPanel
+from results_view import ResultsPanel
 
 
 @pytest.fixture(scope="module")
@@ -614,3 +615,23 @@ def test_two_panel_split_layout(qapp) -> None:
     frac = right.width() / win.width()
     assert 0.20 <= frac <= 0.30, f"right pane is {frac:.2%} of window width"
     win.close()
+
+
+def test_schedule_rows_collapsible(qapp) -> None:
+    """The schedule is a tree: one collapsed top-level entry per mark; each
+    expands to exactly one child per bar of that mark."""
+    panel = ResultsPanel()
+    slab, meshes = case1_inputs()
+    result = calculate_bars(slab, meshes)
+    panel.show_result(result, meshes)
+    tree = panel._schedule_table
+    assert tree.topLevelItemCount() == len(result.rows)
+    assert len(result.instances) == sum(r.quantity for r in result.rows)
+    for i, row in enumerate(result.rows):
+        parent = tree.topLevelItem(i)
+        assert parent is not None
+        assert parent.text(0) == row.mark
+        assert not parent.isExpanded()          # collapsed by default
+        assert parent.childCount() == row.quantity
+    panel.clear()
+    assert tree.topLevelItemCount() == 0

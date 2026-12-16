@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 59 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 60 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -29,7 +29,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines) |
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
 | reinf_view.py | Reinforcement tab: bar library + mesh table (Spacing / No. bars modes, custom hook + bend 2 lengths) |
-| results_view.py | Results tab: schedule table + CSV/XLSX export |
+| results_view.py | Results tab: schedule table (QTreeWidget — one collapsed top-level entry per mark; children are the individual bars, located by `@ <dir> <pos> mm`) + CSV/XLSX export |
 | view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
 | project_io.py | JSON save/load (SI units, PROJECT_VERSION = 4; older versions load with the new fields = None) |
