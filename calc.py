@@ -195,12 +195,13 @@ def _round_up_to_10mm(length_m: float) -> float:
 
 
 def _bar_z_m(slab: Slab, mesh: Mesh, db_m: float) -> float:
-    """Centreline height above slab bottom for this mesh's layer."""
-    if mesh.layer_side == "bottom":
-        # Layer 0 sits on the bottom cover; further layers stack upward by db.
-        return slab.cover_bottom_m + db_m / 2.0 + mesh.layer_index * db_m
-    # Top mesh: layer 0 hangs below the top cover; further layers go downward.
-    return slab.thickness_m - slab.cover_top_m - db_m / 2.0 - mesh.layer_index * db_m
+    """Centreline height above slab bottom for this mesh's layer.
+
+    The layer index is shared across faces: layer n sits at the same depth
+    for bottom and top meshes (counted up from the bottom cover), so a
+    bottom and a top mesh with the same layer_index are the same layer.
+    """
+    return slab.cover_bottom_m + db_m / 2.0 + mesh.layer_index * db_m
 
 
 def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = DEFAULT_LAP_COEFFICIENT_DB) -> CalculationResult:

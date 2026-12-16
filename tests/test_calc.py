@@ -317,3 +317,17 @@ def test_hook_polyline_180_deg_offset() -> None:
             assert abs(hook_b[0] - (bx - leg)) < 1e-9
             assert abs(hook_a[2] - (inst.z_m + s_z * db)) < 1e-9
             assert abs(hook_b[2] - (inst.z_m + s_z * db)) < 1e-9
+
+
+def test_layer_index_shared_across_faces() -> None:
+    """Bottom and top meshes with the same layer_index are the same layer:
+    the layer coordinate is shared and counted up from the bottom cover."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
+                cover_bottom_m=0.025, cover_top_m=0.025)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    meshes = [Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                   layer_side=side, layer_index=2)
+              for side in ("bottom", "top")]
+    result = calculate_bars(slab, meshes)
+    expected = 0.025 + 0.010 / 2.0 + 2 * 0.010  # cover + db/2 + 2*db
+    assert all(abs(inst.z_m - expected) < 1e-12 for inst in result.instances)

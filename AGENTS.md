@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 60 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 61 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -26,7 +26,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 |------|------|
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
-| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines) |
+| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces) |
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
 | reinf_view.py | Reinforcement tab: bar library + collapsible mesh list (QTreeWidget, no table grid: a collapsed mesh row shows only its mesh ID/number; expanding lists every variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps — one per line as labelled combos/edits on the detail child, collapsed by default; the widget maps are stored on the detail item via `Qt.ItemDataRole.UserRole`); Spacing / No. bars modes, custom hook + bend 2 lengths |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
@@ -49,6 +49,13 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - `shortcut:` comments mark deliberate deferrals (see view_3d.py) — keep the form.
 
 ## Reinforcement / mesh specifics
+
+- Layer numbering is shared across faces: `calc._bar_z_m` puts layer n at
+  `cover_bottom + db/2 + n·db` for BOTH bottom and top meshes — the same
+  `layer_index` on either side is the same layer. Top meshes are NOT anchored
+  to the top cover for height (side only picks the plan cover and the hook
+  direction); place a top mat near the top face with a high layer index.
+  Asserted by `test_layer_index_shared_across_faces`.
 
 - Mesh rows support two placement modes via the Mode combo: "Spacing" (n =
   floor((L_db)/spacing)+1, centred) and "No. bars" (`Mesh.n_bars`, exactly n
