@@ -490,13 +490,14 @@ def test_unzoomed_repaint_is_fast(qapp) -> None:
 # ------------------------------------------------------- mesh dropdowns
 
 def _mesh_cell_widget(panel: ReinforcementPanel, row: int, col: int):
-    """Cell-widget combo of a mesh row; every column lives in the collapsed
-    detail child."""
+    """The widget for mesh variable ``col`` — Direction/Bar/Mode/Side are
+    combos, the rest are text edits; all live on the collapsed detail child."""
     item = panel._mesh_table.topLevelItem(row)
     assert item is not None
     child = item.child(0)
     assert child is not None
-    return panel._mesh_table.itemWidget(child, col)
+    combos, edits = child.data(0, Qt.ItemDataRole.UserRole)
+    return combos[col] if col in combos else edits[col]
 
 def test_mesh_direction_side_are_dropdowns(qapp) -> None:
     panel = ReinforcementPanel()
@@ -564,8 +565,8 @@ def test_mesh_second_bend_columns_parse(qapp) -> None:
 # ---------------------------------------------------------- points table
 
 def _cell(table, row: int, col: int) -> str:
-    """Cell text of a QTableWidget, or of a mesh-tree detail child (every
-    mesh column lives in the collapsed detail row)."""
+    """Cell text of a QTableWidget, or of a mesh-tree detail child (the mesh
+    variables are text edits listed one per line under the collapsed ID row)."""
     if hasattr(table, "item"):
         item = table.item(row, col)
         assert item is not None
@@ -574,8 +575,9 @@ def _cell(table, row: int, col: int) -> str:
     assert item is not None
     child = item.child(0)
     assert child is not None
-    item = child
-    return item.text(col)
+    _combos, edits = child.data(0, Qt.ItemDataRole.UserRole)
+    assert col in edits, f"column {col} is a combo, not a text edit"
+    return edits[col].text()
 
 
 def test_points_table_lists_vertices(qapp) -> None:
@@ -634,8 +636,9 @@ def test_two_panel_split_layout(qapp) -> None:
 
 
 def test_mesh_rows_collapsible(qapp) -> None:
-    """A collapsed mesh row shows only its ID/number; every column variable
-    lives in the detail child row, collapsed by default."""
+    """A collapsed mesh row shows only its ID/number; expanding it lists every
+    variable one per line (combos + text edits on the detail child),
+    collapsed by default."""
     panel = ReinforcementPanel()
     slab, meshes = case1_inputs()
     panel.set_slab(slab)
@@ -647,7 +650,7 @@ def test_mesh_rows_collapsible(qapp) -> None:
         assert item is not None
         assert item.text(0) == str(i + 1)       # the collapsed row = the mesh ID
         assert not item.isExpanded()            # detail collapsed by default
-        assert item.childCount() == 1           # the detail row holds the columns
+        assert item.childCount() == 1           # the detail row holds the variables
     # The collapsed detail still parses into the mesh.
     assert panel.meshes[0].layer_side == meshes[0].layer_side
     assert panel.meshes[0].cover_m == meshes[0].cover_m

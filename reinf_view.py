@@ -4,20 +4,20 @@ The mesh table is the source of truth; rows are parsed into ``model.Mesh``
 on demand. Bar combos reference library entries by index so library edits
 propagate to every mesh row.
 
-The mesh table is a collapsible tree: the top-level entry per mesh shows
-only its ID/number; every column variable (Direction, Bar, Mode, Spacing,
-Cover, Side, Layer, Hook, Bend 2, Extend, Laps) lives in a detail child
-row that is collapsed by default. Collapsed rows still carry their values —
-the calculation reads them back from the detail cells.
+The mesh list is a collapsible tree: each top-level entry shows only its
+ID/number; expanding it lists every variable (Direction, Bar, Mode,
+Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps) one per line as
+labelled widgets — no table grid. The widgets live on the detail child
+row, collapsed by default; the calculation reads values back from them.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QComboBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -49,30 +49,21 @@ def _mesh_item(table: QTreeWidget, row: int) -> QTreeWidgetItem | None:
     return table.topLevelItem(row) if 0 <= row < table.topLevelItemCount() else None
 
 
-def _mesh_detail_item(table: QTreeWidget, row: int) -> QTreeWidgetItem | None:
-    """The collapsed detail child of mesh row ``row`` — it holds every column
-    variable of the row; the top-level item shows only the mesh ID.
-    None when out of range."""
+def _mesh_data(
+    table: QTreeWidget, row: int
+) -> tuple[dict[int, QComboBox], dict[int, QLineEdit]] | None:
+    """``(combos, edits)`` widget maps of mesh row ``row`` — every variable
+    of the row is a widget stored on the detail child; None when out of
+    range."""
     parent = _mesh_item(table, row)
-    return parent.child(0) if parent is not None and parent.childCount() else None
-
-
-def _cell_text(table: QTreeWidget, row: int, column: int) -> str:
-    item = _mesh_detail_item(table, row)
-    return item.text(column) if item is not None else ""
-
-
-def _mesh_combo(table: QTreeWidget, row: int) -> QComboBox | None:
-    item = _mesh_detail_item(table, row)
-    widget = table.itemWidget(item, 1) if item is not None else None
-    return widget if isinstance(widget, QComboBox) else None
-
-
-def _cell_combo_text(table: QTreeWidget, row: int, column: int) -> str:
-    """Current text of a cell-widget combo; empty when the cell has no combo."""
-    item = _mesh_detail_item(table, row)
-    widget = table.itemWidget(item, column) if item is not None else None
-    return widget.currentText() if isinstance(widget, QComboBox) else ""
+    child = parent.child(0) if parent is not None and parent.childCount() else None
+    if child is None:
+        return None
+    data = child.data(0, Qt.ItemDataRole.UserRole)
+    if not isinstance(data, tuple) or len(data) != 2:
+        return None
+    combos, edits = data
+    return combos, edits
 
 
 class ReinforcementPanel(QWidget):
@@ -97,13 +88,13 @@ class ReinforcementPanel(QWidget):
         lib_row.addWidget(remove_bar)
         lib_row.addStretch(1)
 
-        # ---- mesh table (collapsible: the mesh row shows only the ID;
-        # every column variable lives in a detail child row, collapsed
-        # by default)
+        # ---- mesh list (collapsible: each mesh row shows only its ID;
+        # expanding lists every variable one per line, collapsed by default)
         self._mesh_table = QTreeWidget()
-        self._mesh_table.setHeaderLabels(MESH_COLUMNS)
-        self._mesh_table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
-                                         | QAbstractItemView.EditTrigger.SelectedClicked)
+        self._mesh_table.setHeaderHidden(True)
+        header = self._mesh_table.header()
+        if header is not None:
+            header.setStretchLastSection(True)
         self._mesh_table.itemChanged.connect(self._on_mesh_changed)
         mesh_row = QHBoxLayout()
         for label, slot in (("Add mesh", self._add_mesh_row),
@@ -186,22 +177,25 @@ class ReinforcementPanel(QWidget):
     def _meshes(self) -> list[Mesh]:
         meshes: list[Mesh] = []
         for row in range(self._mesh_table.topLevelItemCount()):
-            combo = _mesh_combo(self._mesh_table, row)
-            bar_index = combo.currentData() if combo is not None else None
+            data = _mesh_data(self._mesh_table, row)
+            if data is None:
+                continue
+            combos, edits = data
+            bar_index = combos[1].currentData()
             if bar_index is None or bar_index >= len(self._library):
                 raise ValueError(f"Row {row + 1}: no valid bar selected.")
-            direction = (_cell_combo_text(self._mesh_table, row, 0) or "X").strip().upper()
-            mode = _cell_combo_text(self._mesh_table, row, 2)
-            value_mm = float(_cell_text(self._mesh_table, row, 3))
-            cover_mm = _opt_float(_cell_text(self._mesh_table, row, 4))
-            side = (_cell_combo_text(self._mesh_table, row, 5) or "bottom").strip().lower()
-            layer = int(float(_cell_text(self._mesh_table, row, 6) or "0"))
-            hook = _opt_float(_cell_text(self._mesh_table, row, 7))
-            hook_len_mm = _opt_float(_cell_text(self._mesh_table, row, 8))
-            bend2 = _opt_float(_cell_text(self._mesh_table, row, 9))
-            bend2_len_mm = _opt_float(_cell_text(self._mesh_table, row, 10))
-            extend_mm = float(_cell_text(self._mesh_table, row, 11) or "0")
-            laps = int(float(_cell_text(self._mesh_table, row, 12) or "0"))
+            direction = (combos[0].currentText() or "X").strip().upper()
+            mode = combos[2].currentText()
+            value_mm = float(edits[3].text())
+            cover_mm = _opt_float(edits[4].text())
+            side = (combos[5].currentText() or "bottom").strip().lower()
+            layer = int(float(edits[6].text() or "0"))
+            hook = _opt_float(edits[7].text())
+            hook_len_mm = _opt_float(edits[8].text())
+            bend2 = _opt_float(edits[9].text())
+            bend2_len_mm = _opt_float(edits[10].text())
+            extend_mm = float(edits[11].text() or "0")
+            laps = int(float(edits[12].text() or "0"))
             meshes.append(Mesh(
                 direction=direction,
                 bar_type=self._library[bar_index],
@@ -275,15 +269,33 @@ class ReinforcementPanel(QWidget):
         detail = QTreeWidgetItem()
         parent.addChild(detail)
         parent.setExpanded(False)          # collapsed: only the mesh ID shows
-        dir_combo = QComboBox()
+
+        # Every variable is listed one per line under the ID row — no table.
+        combos: dict[int, QComboBox] = {}
+        edits: dict[int, QLineEdit] = {}
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(8, 2, 2, 2)
+        layout.setSpacing(2)
+        for col, label in enumerate(MESH_COLUMNS):
+            row_layout = QHBoxLayout()
+            row_layout.addWidget(QLabel(f"{label}:"))
+            widget: QComboBox | QLineEdit
+            if col in (0, 1, 2, 5):
+                widget = QComboBox()
+                combos[col] = widget
+            else:
+                widget = QLineEdit()
+                edits[col] = widget
+            row_layout.addWidget(widget, 1)
+            layout.addLayout(row_layout)
+
+        dir_combo = combos[0]
         dir_combo.addItems(("X", "Y"))
-        idx = dir_combo.findText(mesh.direction)
-        dir_combo.setCurrentIndex(max(idx, 0))
-        dir_combo.currentIndexChanged.connect(lambda _: self.preview())
-        self._mesh_table.setItemWidget(detail, 0, dir_combo)
-        combo = QComboBox()
+        dir_combo.setCurrentIndex(max(dir_combo.findText(mesh.direction), 0))
+        bar_combo = combos[1]
         for index, bar in enumerate(self._library):
-            combo.addItem(bar.name, index)
+            bar_combo.addItem(bar.name, index)
         # Match by name+diameter: BarType equality also compares colour, which
         # differs between hand-built bars and library entries.
         match = next(
@@ -292,43 +304,45 @@ class ReinforcementPanel(QWidget):
              and b.diameter_mm == mesh.bar_type.diameter_mm),
             None,
         )
-        combo.setCurrentIndex(match if match is not None else 0)
-        combo.currentIndexChanged.connect(lambda _: self.preview())
-        self._mesh_table.setItemWidget(detail, 1, combo)
-        mode_combo = QComboBox()
+        bar_combo.setCurrentIndex(match if match is not None else 0)
+        mode_combo = combos[2]
         mode_combo.addItems((MODE_SPACING, MODE_COUNT))
         mode_combo.setCurrentIndex(1 if mesh.n_bars else 0)
-        mode_combo.currentIndexChanged.connect(lambda _: self.preview())
-        self._mesh_table.setItemWidget(detail, 2, mode_combo)
-        value_text = str(mesh.n_bars) if mesh.n_bars else f"{m_to_mm(mesh.spacing_m):g}"
-        detail.setText(3, value_text)
-        cover = "" if mesh.cover_m is None else f"{m_to_mm(mesh.cover_m):g}"
-        detail.setText(4, cover)
-        side_combo = QComboBox()
+        side_combo = combos[5]
         side_combo.addItems(("bottom", "top"))
-        idx = side_combo.findText(mesh.layer_side)
-        side_combo.setCurrentIndex(max(idx, 0))
-        side_combo.currentIndexChanged.connect(lambda _: self.preview())
-        self._mesh_table.setItemWidget(detail, 5, side_combo)
-        detail.setText(6, str(mesh.layer_index))
+        side_combo.setCurrentIndex(max(side_combo.findText(mesh.layer_side), 0))
+        value_text = str(mesh.n_bars) if mesh.n_bars else f"{m_to_mm(mesh.spacing_m):g}"
+        edits[3].setText(value_text)
+        cover = "" if mesh.cover_m is None else f"{m_to_mm(mesh.cover_m):g}"
+        edits[4].setText(cover)
+        edits[6].setText(str(mesh.layer_index))
         hook = "" if mesh.hook_angle_deg is None else str(mesh.hook_angle_deg)
-        detail.setText(7, hook)
+        edits[7].setText(hook)
         hook_len = "" if mesh.hook_length_m is None else f"{m_to_mm(mesh.hook_length_m):g}"
-        detail.setText(8, hook_len)
+        edits[8].setText(hook_len)
         bend2 = "" if mesh.bend2_angle_deg is None else str(mesh.bend2_angle_deg)
-        detail.setText(9, bend2)
+        edits[9].setText(bend2)
         bend2_len = "" if mesh.bend2_length_m is None else f"{m_to_mm(mesh.bend2_length_m):g}"
-        detail.setText(10, bend2_len)
-        detail.setText(11, f"{m_to_mm(mesh.extend_into_support_m):g}")
-        detail.setText(12, str(mesh.lap))
+        edits[10].setText(bend2_len)
+        edits[11].setText(f"{m_to_mm(mesh.extend_into_support_m):g}")
+        edits[12].setText(str(mesh.lap))
+        # Wire previews after the values are set so nothing fires early.
+        for widget in combos.values():
+            widget.currentIndexChanged.connect(lambda _: self.preview())
+        for widget in edits.values():
+            widget.textChanged.connect(lambda _: self.preview())
+
+        detail.setData(0, Qt.ItemDataRole.UserRole, (combos, edits))
+        self._mesh_table.setItemWidget(detail, 0, container)
         self._updating = False
         self.preview()
 
     def _refresh_mesh_bars(self) -> None:
         for row in range(self._mesh_table.topLevelItemCount()):
-            combo = _mesh_combo(self._mesh_table, row)
-            if combo is None:
+            data = _mesh_data(self._mesh_table, row)
+            if data is None:
                 continue
+            combo = data[0][1]
             current_name = combo.currentText()
             combo.blockSignals(True)
             combo.clear()
