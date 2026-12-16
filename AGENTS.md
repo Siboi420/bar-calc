@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 34 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 36 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -27,7 +27,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
 | calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks) |
-| geometry_view.py | Geometry tab: interactive plan canvas + slab params |
+| geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params |
 | reinf_view.py | Reinforcement tab: bar library + mesh table |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
 | view_3d.py | 3D tab: pyvista scene in Qt |
@@ -68,6 +68,14 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   `QKeyEvent(type, key, NoModifier, "*")` and dispatched straight to
   `canvas.keyPressEvent` (offscreen, no focus needed); the canvas reads key
   codes, not text.
+- Middle-button drag pans the view (scrollbar values driven from a press-time
+  anchor — the same mechanism as Qt's `ScrollHandDrag`, which is left-button
+  only). No-op when the scene fits the viewport or the drag runs into the
+  scroll clamp (the view starts at the scrollbars' minimum, i.e. the content's
+  left/top edge). Pan never touches `_drag_index`/`_cursor` or emits `changed`.
+- The vertex table (bottom-left of the tab) mirrors `canvas.points_m` as
+  #/X/Y (mm), read-only, refreshed on every `changed` signal — appends, undo,
+  deletes and imports all stay in sync for free.
 - Undo history: canvas edits only; `set_points()` (import/load) clears it.
 
 ## Git
