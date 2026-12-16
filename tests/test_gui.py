@@ -12,15 +12,13 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QWheelEvent
 from PySide6.QtWidgets import QApplication, QComboBox
 
 from calc import calculate_bars
 from cli import case1_inputs
 from geometry_view import (
-    GRID_M,
-    MAX_GRID_LINES,
     ZOOM_MAX,
     ZOOM_MIN,
     ZOOM_STEP,
@@ -41,6 +39,12 @@ def _click_event(view_pos: QPointF, event_type: QEvent.Type,
                  button: Qt.MouseButton) -> QMouseEvent:
     return QMouseEvent(event_type, view_pos, view_pos, button, button,
                        Qt.KeyboardModifier.NoModifier)
+
+
+def _key_event(key: Qt.Key) -> QKeyEvent:
+    """Key press dispatched straight to canvas.keyPressEvent (offscreen, no
+    focus needed); the canvas reads key codes, not the text."""
+    return QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier, "*")
 
 
 def _canvas_with_points(points: list[tuple[float, float]],
@@ -180,6 +184,56 @@ def test_ortho_off_keeps_raw_snapped_click(qapp) -> None:
     assert canvas.points_m[1][1] != 0.0   # not projected onto an axis
 
 
+# ------------------------------------------------------- drawing mode / keys
+
+def test_esc_exits_drawing_mode(qapp) -> None:
+    """The entering click places a point and starts drawing mode; Esc pauses
+    it (points intact); the next click resumes appending."""
+    canvas = _canvas_with_points([(0.0, 0.0)])
+    assert not canvas._drawing
+    vp = _view_point(canvas, 1.0, 0.3)
+    canvas.mousePressEvent(_click_event(vp, QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.LeftButton))
+    assert canvas._drawing and len(canvas.points_m) == 2
+    canvas.keyPressEvent(_key_event(Qt.Key.Key_Escape))
+    assert not canvas._drawing
+    assert canvas._dist_buf == "" and canvas._landing is None
+    assert len(canvas.points_m) == 2               # points untouched
+    vp2 = _view_point(canvas, 2.0, 0.6)            # clear of the hit radius
+    canvas.mousePressEvent(_click_event(vp2, QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.LeftButton))
+    assert canvas._drawing and len(canvas.points_m) == 3
+
+
+def test_distance_entry_places_exact_point(qapp) -> None:
+    """Type 2500 + Enter with the crosshair on +X → vertex at exactly 2.5 m."""
+    canvas = _canvas_with_points([(0.0, 0.0)])
+    canvas._drawing = True
+    vp = _view_point(canvas, 3.0, 0.0)
+    canvas.mouseMoveEvent(_click_event(vp, QEvent.Type.MouseMove,
+                                       Qt.MouseButton.NoButton))
+    for d in "2500":
+        canvas.keyPressEvent(_key_event(Qt.Key(ord(d))))
+    assert canvas._dist_buf == "2500"
+    canvas.keyPressEvent(_key_event(Qt.Key.Key_Return))
+    assert canvas._dist_buf == ""
+    assert len(canvas.points_m) == 2
+    x, y = canvas.points_m[-1]
+    assert abs(x - 2.5) < 1e-9 and abs(y) < 1e-9   # exact — no grid snap
+
+
+def test_distance_entry_ignored_outside_drawing_mode(qapp) -> None:
+    canvas = _canvas_with_points([(0.0, 0.0)])     # _drawing is False
+    vp = _view_point(canvas, 3.0, 0.0)
+    canvas.mouseMoveEvent(_click_event(vp, QEvent.Type.MouseMove,
+                                       Qt.MouseButton.NoButton))
+    for d in "2500":
+        canvas.keyPressEvent(_key_event(Qt.Key(ord(d))))
+    canvas.keyPressEvent(_key_event(Qt.Key.Key_Return))
+    assert canvas.points_m == [(0.0, 0.0)]
+    assert canvas._dist_buf == ""
+
+
 # ------------------------------------------------------ canvas overlays
 
 def test_crosshair_tracks_landing_point(qapp) -> None:
@@ -230,12 +284,12 @@ def _render(canvas: GeometryCanvas) -> QImage:
     return img
 
 
-def _blue_run(img: QImage, x: int) -> int:
-    """Longest vertical run of #1f77b4-family pixels in column x."""
+def _green_run(img: QImage, x: int) -> int:
+    """Longest vertical run of #00ff00-family pixels in column x."""
     best = run = 0
     for y in range(img.height()):
         px = QColor(img.pixel(x, y))
-        if px.blue() > px.red() + 40 and px.blue() > 100:
+        if px.green() > px.red() + 40 and px.green() > 100:
             run += 1
             best = max(best, run)
         else:
@@ -252,18 +306,27 @@ def test_render_constant_stroke_width(qapp) -> None:
         img = _render(canvas)
         mid = canvas.mapFromScene(QPointF(1.0, 0.0))
         assert 0 < mid.x() < img.width() and 0 < mid.y() < img.height()
-        runs.append(_blue_run(img, round(mid.x())))
+        runs.append(_green_run(img, round(mid.x())))
     assert all(r >= 1 for r in runs)
     assert abs(runs[0] - runs[1]) <= 1
 
 
+def test_black_background_renders(qapp) -> None:
+    """The viewport paints pitch black (corner pixel away from the polygon)."""
+    canvas = _canvas_with_points([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)])
+    img = _render(canvas)
+    corner = QColor(img.pixel(2, 2))
+    assert corner.red() < 30 and corner.green() < 30 and corner.blue() < 30
+
+
 def test_crosshair_pixels_render_at_landing(qapp) -> None:
     """End-to-end: crosshair pixels appear at the landing point's device row
-    (device-coordinate alignment check)."""
+    while drawing (device-coordinate alignment check)."""
     canvas = _canvas_with_points([])   # crosshair shows with zero points too
     vp = _view_point(canvas, 1.0, 0.3)
     canvas.mouseMoveEvent(_click_event(vp, QEvent.Type.MouseMove,
                                        Qt.MouseButton.NoButton))
+    canvas._drawing = True             # crosshair is drawing-mode gated
     img = _render(canvas)
     landing = canvas._landing
     assert landing is not None
@@ -281,24 +344,35 @@ def test_crosshair_pixels_render_at_landing(qapp) -> None:
                for yy in rows)
 
 
-# ------------------------------------------------------------------ grid LOD
+# ------------------------------------------------------- repaint cost
 
-def test_grid_step_lod_caps_line_count(qapp) -> None:
-    """Zoomed far out the grid step grows so a repaint stays cheap."""
-    canvas = GeometryCanvas()
-    # normal working zoom keeps the 100 mm grid
-    assert canvas._grid_step(QRectF(0, 0, 10, 10)) == GRID_M
-    # pathological default view: 1280x800 scene units exposed
-    rect = QRectF(0, 0, 1280, 800)
-    step = canvas._grid_step(rect)
-    assert step > GRID_M
-    assert rect.width() / step <= MAX_GRID_LINES
-    assert rect.height() / step <= MAX_GRID_LINES
+def test_crosshair_hidden_outside_drawing_mode(qapp) -> None:
+    """Landing state still tracks hover (status readout), but no crosshair
+    pixels render while drawing mode is off."""
+    canvas = _canvas_with_points([(0.0, 0.0)])
+    vp = _view_point(canvas, 1.0, 0.3)
+    canvas.mouseMoveEvent(_click_event(vp, QEvent.Type.MouseMove,
+                                       Qt.MouseButton.NoButton))
+    assert not canvas._drawing and canvas._landing is not None
+    img = _render(canvas)
+    landing = canvas._landing
+    land = canvas.mapFromScene(landing)
+    y = round(land.y())
+
+    def orange(x: int, yy: int) -> bool:
+        px = QColor(img.pixel(x, yy))
+        return px.red() > 200 and px.green() > px.blue() and px.blue() < 100
+
+    rows = range(max(0, y - 1), min(img.height(), y + 2))
+    assert not any(orange(x, yy) for x in (0, 1, 2) for yy in rows)
+    assert not any(orange(x, yy)
+                   for x in (img.width() - 1, img.width() - 2, img.width() - 3)
+                   for yy in rows)
 
 
 def test_unzoomed_repaint_is_fast(qapp) -> None:
-    """LOD grid regression: at the default scale-1.0 view a repaint used to
-    cost ~74 ms (grid drawn per pixel); must stay well under 25 ms."""
+    """Repaint-cost guard: with the grid gone this covers overlay rendering;
+    at the default scale-1.0 view it must stay well under 25 ms."""
     canvas = _canvas_with_points([(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
                                  scale=1.0)
     img = QImage(canvas.viewport().size(), QImage.Format.Format_RGB32)

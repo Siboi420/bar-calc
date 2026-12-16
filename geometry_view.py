@@ -14,6 +14,7 @@ import math
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QKeyEvent,
     QKeySequence,
     QMouseEvent,
     QPainter,
@@ -40,8 +41,7 @@ from shapely.geometry import Polygon
 from model import Slab
 from units import m_to_mm, mm_to_m
 
-GRID_M = 0.100        # 100 mm snap grid
-MAX_GRID_LINES = 300  # per-axis grid-line cap; the step doubles when exceeded
+GRID_M = 0.100        # 100 mm snap grid (invisible logic; the grid is not drawn)
 MIN_VERTICES = 3
 ZOOM_STEP = 1.2       # wheel zoom factor per notch
 ZOOM_MIN = 0.05       # cumulative-zoom clamp bounds (relative to base/fit view)
@@ -52,8 +52,8 @@ EDGE_PEN_PX = 2       # edge stroke width
 LABEL_FONT_PX = 12    # length-label / dimension text size
 HANDLE_R_PX = 4       # vertex handle radius
 HIT_RADIUS_PX = 10    # click tolerance around a vertex
-EDGE_COLOR = "#1f77b4"
-LABEL_COLOR = "#555555"
+EDGE_COLOR = "#00ff00"    # green polygon on the black viewport
+LABEL_COLOR = "#ffffff"
 CROSSHAIR_COLOR = "#ff7f0e"
 
 
@@ -114,6 +114,10 @@ class GeometryCanvas(QGraphicsView):
         self._history: list[list[tuple[float, float]]] = []  # pre-edit snapshots
         self._zoom = 1.0          # cumulative wheel-zoom factor vs base transform
         self.ortho_mode = False
+        self._drawing = False     # drawing mode: crosshair / dimension / HUD shown
+        self._dist_buf = ""       # typed distance in mm, committed on Enter
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setBackgroundBrush(QColor("#000000"))
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setSceneRect(-2.0, -2.0, 12.0, 10.0)
         # wheel-zoom pins the scene point under the cursor
@@ -130,6 +134,7 @@ class GeometryCanvas(QGraphicsView):
         """Replace the outline (project open / import / New) — not undoable."""
         self._points = [(float(x), float(y)) for x, y in points]
         self._history.clear()
+        self._dist_buf = ""   # typed digits would be stale against a new outline
         self.rebuild()
         self.changed.emit()
 
@@ -166,33 +171,6 @@ class GeometryCanvas(QGraphicsView):
 
     # ------------------------------------------------------------- painting
 
-    def _grid_step(self, rect: QRectF | QRect) -> float:
-        """LOD grid step: far zoom-out exposes hundreds of metres, and the
-        per-line Python draw calls made repaints 70-150 ms. Double the step
-        until each axis has at most MAX_GRID_LINES lines."""
-        step = GRID_M
-        while rect.width() / step > MAX_GRID_LINES or rect.height() / step > MAX_GRID_LINES:
-            step *= 2.0
-        return step
-
-    def drawBackground(self, painter: QPainter, rect: QRectF | QRect) -> None:
-        super().drawBackground(painter, rect)
-        painter.setPen(QPen(QColor("#e0e0e0")))
-        step = self._grid_step(rect)
-        i0 = math.floor(rect.left() / step)
-        i1 = math.ceil(rect.right() / step)
-        for i in range(i0, i1 + 1):
-            x = i * step
-            painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
-        j0 = math.floor(rect.top() / step)
-        j1 = math.ceil(rect.bottom() / step)
-        for j in range(j0, j1 + 1):
-            y = j * step
-            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
-        painter.setPen(QPen(QColor("#9e9e9e"), 1, Qt.PenStyle.DashLine))
-        painter.drawLine(QPointF(0.0, rect.top()), QPointF(0.0, rect.bottom()))
-        painter.drawLine(QPointF(rect.left(), 0.0), QPointF(rect.right(), 0.0))
-
     def rebuild(self) -> None:
         self.viewport().update()
 
@@ -225,14 +203,16 @@ class GeometryCanvas(QGraphicsView):
                     f"{length_mm:.0f}",
                 )
         painter.setBrush(QColor("#ffffff"))
-        painter.setPen(QPen(QColor("#d62728")))
+        painter.setPen(QPen(QColor(EDGE_COLOR)))
         for x, y in self._points:
             d = t.map(QPointF(x, y))
             painter.drawEllipse(d, HANDLE_R_PX, HANDLE_R_PX)
-        if self._landing is not None:
+        if self._drawing and self._landing is not None:
             self._draw_crosshair(painter, t)
             if n >= 1:
                 self._draw_dimension(painter, t)
+            if self._dist_buf:
+                self._draw_distance_hud(painter, t)
         painter.restore()
 
     def _draw_crosshair(self, painter: QPainter, t: QTransform) -> None:
@@ -287,6 +267,18 @@ class GeometryCanvas(QGraphicsView):
             f"{dist_mm:.0f}",
         )
 
+    def _draw_distance_hud(self, painter: QPainter, t: QTransform) -> None:
+        """Typed-distance readout beside the landing point (drawing mode only)."""
+        landing = self._landing
+        if landing is None:
+            return
+        d = t.map(landing)
+        font = painter.font()
+        font.setPixelSize(LABEL_FONT_PX)
+        painter.setFont(font)
+        painter.setPen(QColor(LABEL_COLOR))
+        painter.drawText(QPointF(d.x() + 12, d.y() + 16), f"{self._dist_buf} mm")
+
     # ------------------------------------------------------------- mouse
 
     def _handle_at(self, scene_pos: QPointF) -> int | None:
@@ -340,6 +332,8 @@ class GeometryCanvas(QGraphicsView):
             target = scene_pos
             if self.ortho_mode and self._points:
                 target = self._snap_ortho(target, len(self._points))
+            self._drawing = True      # the entering click also places the point
+            self._dist_buf = ""
             self.append_vertex(snap((target.x(), target.y())))
             return
         if event.button() == Qt.MouseButton.RightButton and self._points:
@@ -432,6 +426,68 @@ class GeometryCanvas(QGraphicsView):
                 return
         super().mouseDoubleClickEvent(event)
 
+    # -------------------------------------------------------------- keys
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Esc exits drawing mode. While drawing, digits and ``.`` build a
+        distance buffer (mm) that Enter/Return commits along the crosshair
+        direction; Backspace edits the buffer."""
+        if event.key() == Qt.Key.Key_Escape:
+            self._drawing = False
+            self._dist_buf = ""
+            self._landing = None
+            self.viewport().update()
+            return
+        if self._drawing and self._drag_index is None:
+            key = event.key()
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self._commit_distance()
+                self.viewport().update()
+                return
+            if key == Qt.Key.Key_Backspace:
+                self._dist_buf = self._dist_buf[:-1]
+                self.viewport().update()
+                return
+            if len(self._dist_buf) < 8:
+                if Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
+                    self._dist_buf += str(key - Qt.Key.Key_0)
+                    self.viewport().update()
+                    return
+                if key == Qt.Key.Key_Period:
+                    self._dist_buf += "."
+                    self.viewport().update()
+                    return
+        super().keyPressEvent(event)
+
+    def _commit_distance(self) -> None:
+        """Place a vertex at the typed distance (mm) from the last point,
+        along the crosshair direction. Exact — no grid snap, or typed
+        distances would be meaningless. Undoable via append_vertex history."""
+        try:
+            value = float(self._dist_buf)
+        except ValueError:
+            self._dist_buf = ""
+            return
+        self._dist_buf = ""
+        if value <= 0.0 or not self._points:
+            return
+        last = self._points[-1]
+        dx = dy = 0.0
+        if self._landing is not None:      # ortho-aware: _landing already applies it
+            dx = self._landing.x() - last[0]
+            dy = self._landing.y() - last[1]
+        if dx == 0.0 and dy == 0.0:
+            # preview missing or coincident: extend the last segment, else +X
+            if len(self._points) >= 2:
+                dx = last[0] - self._points[-2][0]
+                dy = last[1] - self._points[-2][1]
+            else:
+                dx = 1.0
+        length = math.hypot(dx, dy)
+        step = mm_to_m(value)
+        self.append_vertex((last[0] + dx / length * step,
+                            last[1] + dy / length * step))
+
 
 class GeometryPanel(QWidget):
     """The Geometry tab: canvas + numeric entry button + slab parameters +
@@ -482,11 +538,12 @@ class GeometryPanel(QWidget):
 
         self._area_label = QLabel("Area: —")
         self._perimeter_label = QLabel("Perimeter: —")
-        self._status_label = QLabel("Left-click adds a vertex; drag moves; right-click deletes; "
-                                    "double-click edits numerically; Shift = orthogonal; "
-                                    "wheel = zoom; Ctrl+Z = undo. The crosshair previews "
-                                    "where the next vertex lands; the dimension line "
-                                    "measures from the last vertex.")
+        self._status_label = QLabel("Click to draw (the first click starts; 100 mm snap, "
+                                    "ortho-aware); type a distance in mm + Enter to place "
+                                    "the next vertex along the crosshair; Esc exits drawing "
+                                    "mode. Drag moves; right-click deletes; double-click "
+                                    "edits numerically; Shift = orthogonal; wheel = zoom; "
+                                    "Ctrl+Z = undo.")
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.canvas, stretch=1)
