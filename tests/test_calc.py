@@ -186,6 +186,44 @@ def test_n_bars_must_be_positive() -> None:
         Mesh(direction="X", bar_type=d10, spacing_m=0.150, n_bars=0)
 
 
+def test_custom_hook_length_overrides_formula() -> None:
+    """hook_length_m wins over the angle formula (no 65 mm floor); the bend
+    deduction still applies to the cut length, and the 3D leg draws at the
+    custom length."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
+                cover_bottom_m=0.025, cover_top_m=0.025)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    db = 0.010
+    mesh = Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                hook_angle_deg=90, hook_length_m=0.050)
+    result = calculate_bars(slab, [mesh])
+
+    per_bar = 5.950 + 2 * (0.050 - 2 * db)
+    assert abs(result.grand_total_length_m - per_bar * 27) < 1e-3
+    inst = result.instances[0]
+    assert abs(inst.polyline_m[0][2] - inst.z_m - 0.050) < 1e-9
+
+
+def test_custom_hook_length_no_floor_for_180() -> None:
+    """A custom 180° leg below the 65 mm formula floor overrides it."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
+                cover_bottom_m=0.025, cover_top_m=0.025)
+    d8 = BarType(name="D8", diameter_mm=8.0)
+    mesh = Mesh(direction="X", bar_type=d8, spacing_m=0.200,
+                hook_angle_deg=180, hook_length_m=0.030)
+    result = calculate_bars(slab, [mesh])
+
+    per_bar = 5.950 + 2 * (0.030 - 1.5 * 0.008)
+    # X bars are spaced across the Y extent: floor((3.950 - 0.008)/0.200) + 1 = 20
+    assert abs(result.grand_total_length_m - per_bar * 20) < 1e-3
+
+
+def test_hook_length_must_be_positive() -> None:
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    with pytest.raises(ValueError, match="hook_length_m"):
+        Mesh(direction="X", bar_type=d10, spacing_m=0.150, hook_length_m=0.0)
+
+
 def test_hook_polyline_90_deg_bottom() -> None:
     """90° hook on a bottom mesh: the drawing polyline is hook leg -> A -> B
     -> hook leg, with vertical legs of 12 db pointing +z."""

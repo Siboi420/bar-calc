@@ -56,6 +56,7 @@ class Mesh:
     layer_side: str = "bottom"          # "bottom" or "top"
     layer_index: int = 0                # 0 = nearest the face of layer_side
     hook_angle_deg: int | None = None   # 90 / 135 / 180, None = no hooks
+    hook_length_m: float | None = None  # per-end hook leg override (SI); wins over the angle formula
     extend_into_support_m: float = 0.0  # straight extension at each end
     lap: int = 0                        # number of extra laps per bar
 
@@ -68,6 +69,8 @@ class Mesh:
             raise ValueError(f"hook_angle_deg must be 90/135/180 or None, got {self.hook_angle_deg!r}")
         if self.n_bars is not None and self.n_bars < 1:
             raise ValueError(f"n_bars must be >= 1 or None, got {self.n_bars!r}")
+        if self.hook_length_m is not None and self.hook_length_m <= 0.0:
+            raise ValueError(f"hook_length_m must be positive or None, got {self.hook_length_m!r}")
 
 
 @dataclass

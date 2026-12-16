@@ -524,6 +524,19 @@ def test_mesh_mode_combo_count_mode(qapp) -> None:
     assert panel.meshes[0].n_bars is None
 
 
+def test_mesh_custom_hook_length_parses(qapp) -> None:
+    """The Hook len (mm) column next to Hook (deg) round-trips into
+    Mesh.hook_length_m."""
+    panel = ReinforcementPanel()
+    slab, meshes = case1_inputs()
+    panel.set_slab(slab)
+    mesh = Mesh(direction="X", bar_type=meshes[0].bar_type, spacing_m=0.150,
+                hook_angle_deg=90, hook_length_m=0.050)
+    panel.set_meshes([mesh])
+    assert _cell(panel._mesh_table, 0, 8) == "50"
+    assert panel.meshes[0].hook_length_m == pytest.approx(0.050)
+
+
 # ---------------------------------------------------------- points table
 
 def _cell(table, row: int, col: int) -> str:

@@ -9,9 +9,9 @@ Pipeline per mesh:
   3. Clip each centreline against the offset polygon; EVERY resulting segment
      is one bar (never a bounding box, short stubs are kept — an L-shaped slab
      yields multiple distinct lengths per direction).
-  4. plan length = clipped length + extension at both ends; hooks add straight
-     extensions and subtract bend deductions per hooked end; laps add
-     lap_coefficient * db per lap.
+  4. plan length = clipped length + extension at both ends; hooks add a straight
+     extension per end (factor × db, or an explicit mesh.hook_length_m override)
+     and subtract bend deductions; laps add lap_coefficient * db per lap.
   5. weight = cutting_length * unit_mass (unrounded); schedule rounds cutting
      lengths UP to 10 mm for fabrication but weights keep unrounded values.
 
@@ -114,27 +114,36 @@ def _clip_segments(poly: Polygon, start_m: Point, end_m: Point) -> list[tuple[Po
     return segments
 
 
-def _hook_extension_m(db_m: float, angle_deg: int) -> float:
-    """Effective straight hook extension; 180° hooks have a 65 mm floor."""
+def _hook_extension_m(mesh: Mesh, db_m: float) -> float:
+    """Effective straight hook extension per hooked end.
+
+    An explicit mesh.hook_length_m wins outright (no 65 mm floor); otherwise
+    factor × db, with the 180° hooks floored at 65 mm (SNI/ACI seismic hook).
+    """
+    if mesh.hook_length_m is not None:
+        return mesh.hook_length_m
+    angle_deg = mesh.hook_angle_deg
+    if angle_deg is None:
+        raise ValueError("hook_angle_deg is required for the formula hook length")
     extension = HOOK_EXTENSION_FACTOR_DB[angle_deg] * db_m
     return max(extension, HOOK_MIN_EXTENSION_M) if angle_deg == 180 else extension
 
 
 def _hook_endpoint_m(ex: float, ey: float, out_x: float, out_y: float,
-                     z_m: float, angle_deg: int, db_m: float, s_z: float) -> tuple[float, float, float]:
+                     z_m: float, angle_deg: int, leg_m: float, db_m: float,
+                     s_z: float) -> tuple[float, float, float]:
     """End point of a hook leg bent at angle_deg from the bar end (ex, ey).
 
     The leg direction is cos(θ)·outward + sin(θ)·ŝ (hooks bend into the slab:
     ŝ = +z for bottom meshes, −z for top). 180° return legs are offset by 1 db
     along ŝ so they stay visible next to the bar axis.
     """
-    leg = _hook_extension_m(db_m, angle_deg)
     if angle_deg == 180:
         z_m += s_z * db_m
     angle = math.radians(angle_deg)
-    return (ex + leg * math.cos(angle) * out_x,
-            ey + leg * math.cos(angle) * out_y,
-            z_m + leg * math.sin(angle) * s_z)
+    return (ex + leg_m * math.cos(angle) * out_x,
+            ey + leg_m * math.cos(angle) * out_y,
+            z_m + leg_m * math.sin(angle) * s_z)
 
 
 def _bar_polyline_m(seg_start: Point, seg_end: Point, z_m: float,
@@ -151,18 +160,19 @@ def _bar_polyline_m(seg_start: Point, seg_end: Point, z_m: float,
     b_x, b_y = seg_end[0] + ux * ext, seg_end[1] + uy * ext
     if mesh.hook_angle_deg is None:
         return ((a_x, a_y, z_m), (b_x, b_y, z_m))
+    leg_m = _hook_extension_m(mesh, db_m)
     return (
-        _hook_endpoint_m(a_x, a_y, -ux, -uy, z_m, mesh.hook_angle_deg, db_m, s_z),
+        _hook_endpoint_m(a_x, a_y, -ux, -uy, z_m, mesh.hook_angle_deg, leg_m, db_m, s_z),
         (a_x, a_y, z_m),
         (b_x, b_y, z_m),
-        _hook_endpoint_m(b_x, b_y, ux, uy, z_m, mesh.hook_angle_deg, db_m, s_z),
+        _hook_endpoint_m(b_x, b_y, ux, uy, z_m, mesh.hook_angle_deg, leg_m, db_m, s_z),
     )
 
 
 def _cutting_length_m(clipped_len_m: float, mesh: Mesh, db_m: float, lap_coefficient_db: float) -> float:
     length = clipped_len_m + 2.0 * mesh.extend_into_support_m
     if mesh.hook_angle_deg is not None:
-        extension = _hook_extension_m(db_m, mesh.hook_angle_deg)
+        extension = _hook_extension_m(mesh, db_m)
         deduction = BEND_DEDUCTION_FACTOR_DB[mesh.hook_angle_deg] * db_m
         length += 2.0 * (extension - deduction)  # hooks at both ends of the bar
     length += mesh.lap * lap_coefficient_db * db_m

@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 47 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 51 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -28,11 +28,11 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | units.py | mm↔m conversion — the ONLY place conversions happen |
 | calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines) |
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params |
-| reinf_view.py | Reinforcement tab: bar library + mesh table (Spacing / No. bars modes) |
+| reinf_view.py | Reinforcement tab: bar library + mesh table (Spacing / No. bars modes, custom hook length) |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
 | view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
-| project_io.py | JSON save/load (SI units, PROJECT_VERSION = 2; v1 files load as n_bars=None) |
+| project_io.py | JSON save/load (SI units, PROJECT_VERSION = 3; v1/v2 load with the new fields = None) |
 | export.py | CSV/XLSX writers (openpyxl) |
 | main_window.py | QMainWindow tabs + File menu |
 | cli.py | CLI entry + `case1_inputs()` shared with tests |
@@ -65,8 +65,14 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   polyline as consecutive two-point cells — the per-cell point duplication is
   what keeps `truncate_for_cut`'s pairing exact; don't "share" points across
   cells.
-- Project files: PROJECT_VERSION = 2 adds `n_bars`; v1 files (no key) load
-  with `n_bars=None`. Both versions are accepted by `load_project`.
+- Project files: PROJECT_VERSION = 3. v2 adds `n_bars`, v3 adds `hook_length_m`;
+  older files load with the new fields defaulting to None. `load_project`
+  accepts every supported version.
+- Custom hook length: the "Hook len (mm)" column (right of Hook (deg)) sets
+  `Mesh.hook_length_m` — the straight leg per hooked end. It overrides the
+  factor×db formula INCLUDING the 65 mm floor; the bend deduction still applies
+  to the cut length, and the 3D leg draws at the custom length. It only takes
+  effect when a hook angle is set (no angle → ignored).
 
 ## Geometry canvas specifics
 
