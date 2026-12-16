@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 58 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 59 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -27,14 +27,14 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
 | calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines) |
-| geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params |
+| geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
 | reinf_view.py | Reinforcement tab: bar library + mesh table (Spacing / No. bars modes, custom hook + bend 2 lengths) |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
 | view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
 | project_io.py | JSON save/load (SI units, PROJECT_VERSION = 4; older versions load with the new fields = None) |
 | export.py | CSV/XLSX writers (openpyxl) |
-| main_window.py | QMainWindow tabs + File menu; 3D scene rebuilds are deferred until the 3D tab is shown |
+| main_window.py | QMainWindow: horizontal QSplitter — left QTabWidget (Geometry, 3D), right QTabWidget (Reinforcement, Results, ~1/4 of window width by default, stretch 3:1); File menu; 3D scene rebuild deferred until the 3D tab (in the LEFT panel) is shown — `_recalculate` checks `_left_tabs.currentWidget() is view_3d` |
 | cli.py | CLI entry + `case1_inputs()` shared with tests |
 
 ## Conventions

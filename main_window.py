@@ -1,15 +1,18 @@
-"""Main window: tabbed Geometry / Reinforcement / Results with a File menu."""
+"""Main window: Geometry/3D left pane, Reinforcement/Results right pane (splitter)
+with a File menu."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QInputDialog,
     QLabel,
     QMainWindow,
+    QSplitter,
     QStatusBar,
     QTabWidget,
 )
@@ -33,19 +36,27 @@ class MainWindow(QMainWindow):
         self.results_panel = ResultsPanel(self)
         self.view_3d = Scene3D(self)
 
-        tabs = QTabWidget(self)
-        tabs.addTab(self.geometry_panel, "Geometry")
-        tabs.addTab(self.reinf_panel, "Reinforcement")
-        tabs.addTab(self.view_3d, "3D")
-        tabs.addTab(self.results_panel, "Results")
-        tabs.setCurrentIndex(0)
-        self.setCentralWidget(tabs)
-        self._tab_widget = tabs
+        # Two-panel layout: Geometry/3D left, Reinforcement/Results right.
+        # The right pane defaults to 1/4 of the window width; the border is
+        # drag-resizable (default QSplitter handle, panes collapsible).
+        self._left_tabs = QTabWidget()
+        self._left_tabs.addTab(self.geometry_panel, "Geometry")
+        self._left_tabs.addTab(self.view_3d, "3D")
+        self._right_tabs = QTabWidget()
+        self._right_tabs.addTab(self.reinf_panel, "Reinforcement")
+        self._right_tabs.addTab(self.results_panel, "Results")
+        splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        splitter.addWidget(self._left_tabs)
+        splitter.addWidget(self._right_tabs)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([3, 1])
+        self.setCentralWidget(splitter)
         # The 3D scene rebuilds only when the 3D tab is visible or opened;
         # edits while on other tabs just mark it dirty (the lag fix).
         self._scene_dirty = False
         self._pending_scene: tuple | None = None
-        tabs.currentChanged.connect(self._on_tab_changed)
+        self._left_tabs.currentChanged.connect(self._on_tab_changed)
 
         self.setStatusBar(QStatusBar(self))
         self._error_label = QLabel("")
@@ -67,7 +78,8 @@ class MainWindow(QMainWindow):
         ifc_action = file_menu.addAction("Import &IFC slab…")
         ifc_action.triggered.connect(self._import_ifc)
         export_action = file_menu.addAction("Export &schedule…")
-        export_action.triggered.connect(lambda: tabs.setCurrentIndex(3))
+        export_action.triggered.connect(
+            lambda: self._right_tabs.setCurrentWidget(self.results_panel))
 
     # ------------------------------------------------------------- actions
 
@@ -108,7 +120,7 @@ class MainWindow(QMainWindow):
         result = calculate_and_show(slab, meshes, self.results_panel)
         self._pending_scene = (slab, meshes, result)
         self._scene_dirty = True
-        if self._tab_widget.currentIndex() == self._tab_widget.indexOf(self.view_3d):
+        if self._left_tabs.currentWidget() is self.view_3d:
             self._flush_scene()
 
     def _flush_scene(self) -> None:
@@ -124,7 +136,7 @@ class MainWindow(QMainWindow):
             self._error_label.setText(f"3D view: {exc}")
 
     def _on_tab_changed(self, index: int) -> None:
-        if index == self._tab_widget.indexOf(self.view_3d):
+        if index == self._left_tabs.indexOf(self.view_3d):
             self._flush_scene()
 
     def _new_project(self) -> None:

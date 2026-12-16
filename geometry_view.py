@@ -622,6 +622,9 @@ class GeometryPanel(QWidget):
                                     "mode. Drag moves; right-click deletes; double-click "
                                     "edits numerically; Shift = orthogonal; middle-drag = "
                                     "pan; wheel = zoom; Ctrl+Z = undo.")
+        # Wrap instead of forcing the window wide (its text width was the
+        # left pane's minimumSizeHint, breaking the 3:1 splitter default).
+        self._status_label.setWordWrap(True)
         self._points_table = QTableWidget(0, 3)
         self._points_table.setHorizontalHeaderLabels(["#", "X (mm)", "Y (mm)"])
         self._points_table.verticalHeader().setVisible(False)

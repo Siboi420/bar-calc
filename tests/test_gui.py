@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QWheelEvent
-from PySide6.QtWidgets import QApplication, QComboBox
+from PySide6.QtWidgets import QApplication, QComboBox, QSplitter, QTabWidget
 
 from calc import calculate_bars
 from cli import case1_inputs
@@ -26,6 +26,7 @@ from geometry_view import (
     GeometryPanel,
     snap,
 )
+from main_window import MainWindow
 from model import Mesh
 from reinf_view import ReinforcementPanel
 
@@ -590,3 +591,26 @@ def test_case1_smoke_through_panels(qapp) -> None:
     result = calculate_bars(geo.get_slab(), reinf.meshes)
     assert abs(result.grand_total_length_m - 318.650) < 1e-3
     assert abs(result.grand_total_weight_kg - 196.46) < 5e-3
+
+
+# ------------------------------------------------------------- two panels
+
+def test_two_panel_split_layout(qapp) -> None:
+    """Central widget is a horizontal splitter: left = Geometry/3D,
+    right = Reinforcement/Results, right pane defaults to ~1/4 width."""
+    win = MainWindow()
+    win.resize(1200, 800)
+    win.show()
+    qapp.processEvents()
+
+    splitter = win.centralWidget()
+    assert isinstance(splitter, QSplitter)
+    assert splitter.count() == 2
+    left, right = splitter.widget(0), splitter.widget(1)
+    assert isinstance(left, QTabWidget) and isinstance(right, QTabWidget)
+    assert [left.tabText(i) for i in range(left.count())] == ["Geometry", "3D"]
+    assert [right.tabText(i) for i in range(right.count())] == ["Reinforcement", "Results"]
+
+    frac = right.width() / win.width()
+    assert 0.20 <= frac <= 0.30, f"right pane is {frac:.2%} of window width"
+    win.close()
