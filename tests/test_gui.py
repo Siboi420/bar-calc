@@ -188,12 +188,11 @@ def test_ortho_off_keeps_raw_snapped_click(qapp) -> None:
 
 def test_middle_button_pans_view(qapp) -> None:
     """Middle-drag pans like Qt's hand tool: the scene follows the cursor,
-    so the scene point under a fixed pixel moves by -drag/scale. The drag
-    goes left/up because the scrollbars start at their minimum (view at the
-    content's left/top edge — panning further right/down is clamped, exactly
-    as Qt's ScrollHandDrag does)."""
-    canvas = _canvas_with_points([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)],
-                                 scale=100.0)   # scene overflows → scrollbars live
+    so the scene point under a fixed pixel moves by -drag/scale. The fixed
+    oversized sceneRect keeps the scroll range live, so the drag works in
+    any direction (no minimum-value constraint)."""
+    canvas = _canvas_with_points([(0.0, 0.0), (4.0, 0.0), (4.0, 2.0)],
+                                 scale=100.0)
     canvas.show()
     qapp.processEvents()
     before = canvas.mapToScene(QPoint(320, 240))
@@ -213,6 +212,58 @@ def test_middle_button_pans_view(qapp) -> None:
     assert canvas._pan_anchor is None
     assert canvas._drag_index is None
     assert len(canvas.points_m) == 3                  # nothing edited
+
+
+def test_pan_works_when_drawing_fits_viewport(qapp) -> None:
+    """Regression for the reported 'pan won't work' bug: the old workspace
+    sceneRect (12×10 m) fit the viewport at the default 20 px/m scale, so the
+    scrollbar range was 0 and middle-drag pan was a silent no-op. The fixed
+    oversized sceneRect keeps the range live at every scale — a small drawing
+    that fits the view still pans."""
+    canvas = _canvas_with_points([(0.0, 0.0), (4.0, 0.0), (4.0, 2.0)])  # 20 px/m
+    canvas.show()
+    qapp.processEvents()
+    before = canvas.mapToScene(QPoint(320, 240))
+    canvas.mousePressEvent(_click_event(QPointF(350, 250),
+                                        QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.MiddleButton))
+    canvas.mouseMoveEvent(_click_event(QPointF(300, 200),
+                                       QEvent.Type.MouseMove,
+                                       Qt.MouseButton.MiddleButton))
+    canvas.mouseReleaseEvent(_click_event(QPointF(300, 200),
+                                          QEvent.Type.MouseButtonRelease,
+                                          Qt.MouseButton.MiddleButton))
+    after = canvas.mapToScene(QPoint(320, 240))
+    # -50 px drag at 20 px/m → fixed pixel gains +2.5 m
+    assert abs(after.x() - before.x() - 2.5) < 1e-6
+    assert abs(after.y() - before.y() - 2.5) < 1e-6
+
+
+def test_fit_view_frames_content_and_pan_still_works(qapp) -> None:
+    """Fit zooms to the drawn footprint (+ 2 m margin), not the fixed huge
+    sceneRect, and middle-drag pan keeps working afterwards."""
+    canvas = _canvas_with_points([(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)])
+    canvas.show()
+    qapp.processEvents()
+    canvas.fit_view()
+    qapp.processEvents()
+    scale = canvas.transform().m11()
+    # Fitting the 10×8 m framed slab zooms in; fitting the huge sceneRect
+    # would give ~0.006 px/m, so > 1 proves Fit targets the content.
+    assert scale > 1.0
+    before = canvas.mapToScene(QPoint(320, 240))
+    canvas.mousePressEvent(_click_event(QPointF(350, 250),
+                                        QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.MiddleButton))
+    canvas.mouseMoveEvent(_click_event(QPointF(300, 200),
+                                       QEvent.Type.MouseMove,
+                                       Qt.MouseButton.MiddleButton))
+    canvas.mouseReleaseEvent(_click_event(QPointF(300, 200),
+                                          QEvent.Type.MouseButtonRelease,
+                                          Qt.MouseButton.MiddleButton))
+    after = canvas.mapToScene(QPoint(320, 240))
+    assert abs(after.x() - before.x() - 50 / scale) < 1e-6
+    assert abs(after.y() - before.y() - 50 / scale) < 1e-6
 
 
 # ------------------------------------------------------- drawing mode / keys

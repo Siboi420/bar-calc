@@ -19,6 +19,7 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPen,
+    QResizeEvent,
     QShortcut,
     QTransform,
     QWheelEvent,
@@ -56,6 +57,11 @@ EDGE_PEN_PX = 2       # edge stroke width
 LABEL_FONT_PX = 12    # length-label / dimension text size
 HANDLE_R_PX = 4       # vertex handle radius
 HIT_RADIUS_PX = 10    # click tolerance around a vertex
+# Fixed, deliberately huge scene rectangle (x, y, w, h in metres). Keeping it
+# far larger than any viewport-at-any-zoom guarantees the scrollbar range is
+# never zero, so middle-drag pan works even when the drawing fits the view —
+# the old small workspace rect made pan a silent no-op in exactly that state.
+SCENE_RECT_M = (-100000.0, -100000.0, 200000.0, 200000.0)
 EDGE_COLOR = "#00ff00"    # green polygon on the black viewport
 LABEL_COLOR = "#ffffff"
 CROSSHAIR_COLOR = "#ff7f0e"
@@ -121,15 +127,18 @@ class GeometryCanvas(QGraphicsView):
         self._drawing = False     # drawing mode: crosshair / dimension / HUD shown
         self._dist_buf = ""       # typed distance in mm, committed on Enter
         # Middle-drag pan: anchor + scrollbar values at press. Panning moves
-        # the scrollbars (Qt's ScrollHandDrag mechanism); when the scene fits
-        # the viewport they are inactive, so panning no-ops there.
+        # the scrollbars (Qt's ScrollHandDrag mechanism). The sceneRect is a
+        # fixed huge rect (SCENE_RECT_M) so the scroll range is always live.
+        # _view_touched: once the user pans/zooms/fits, resize stops re-centring.
         self._pan_anchor: QPointF | None = None
         self._pan_h0 = 0
         self._pan_v0 = 0
+        self._view_touched = False
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setBackgroundBrush(QColor("#000000"))
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.setSceneRect(-2.0, -2.0, 12.0, 10.0)
+        self.setSceneRect(*SCENE_RECT_M)
+        self.centerOn(0.0, 0.0)
         # wheel-zoom pins the scene point under the cursor
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setMinimumSize(640, 480)
@@ -165,8 +174,37 @@ class GeometryCanvas(QGraphicsView):
         return True
 
     def fit_view(self) -> None:
-        self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        """Zoom so the drawn footprint (+ 2 m margin) fills the viewport.
+        The sceneRect is a fixed huge rect, so fitting it is meaningless —
+        Fit targets the content; an empty outline re-centres on the origin."""
+        if self._points:
+            xs = [p[0] for p in self._points]
+            ys = [p[1] for p in self._points]
+            self.fitInView(
+                QRectF(min(xs) - 2.0, min(ys) - 2.0,
+                       max(xs) - min(xs) + 4.0, max(ys) - min(ys) + 4.0),
+                Qt.AspectRatioMode.KeepAspectRatio,
+            )
+        else:
+            self.centerOn(0.0, 0.0)
         self._zoom = 1.0  # restart zoom bookkeeping at the fitted view
+        self._view_touched = True
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if not self._view_touched:
+            self._recenter_view()
+
+    def _recenter_view(self) -> None:
+        """Keep the content centred until the user moves the view themselves.
+        Runs on resize so the initial framing survives the layout resizing the
+        canvas after construction (a one-shot centreOn in __init__ goes stale)."""
+        if self._points:
+            xs = [p[0] for p in self._points]
+            ys = [p[1] for p in self._points]
+            self.centerOn((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
+        else:
+            self.centerOn(0.0, 0.0)
 
     def validate(self) -> tuple[bool, str]:
         """Shapely validity check for the current outline."""
@@ -373,6 +411,7 @@ class GeometryCanvas(QGraphicsView):
             dy = pos.y() - self._pan_anchor.y()
             self.horizontalScrollBar().setValue(self._pan_h0 - int(dx))
             self.verticalScrollBar().setValue(self._pan_v0 - int(dy))
+            self._view_touched = True
             return
         scene_pos = self.mapToScene(event.position().toPoint())
         if self._drag_index is None:
@@ -425,6 +464,7 @@ class GeometryCanvas(QGraphicsView):
         ratio = new_zoom / self._zoom
         self.scale(ratio, ratio)
         self._zoom = new_zoom
+        self._view_touched = True
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.MiddleButton and self._pan_anchor is not None:
