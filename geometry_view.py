@@ -41,6 +41,7 @@ from model import Slab
 from units import m_to_mm, mm_to_m
 
 GRID_M = 0.100        # 100 mm snap grid
+MAX_GRID_LINES = 300  # per-axis grid-line cap; the step doubles when exceeded
 MIN_VERTICES = 3
 ZOOM_STEP = 1.2       # wheel zoom factor per notch
 ZOOM_MIN = 0.05       # cumulative-zoom clamp bounds (relative to base/fit view)
@@ -165,18 +166,28 @@ class GeometryCanvas(QGraphicsView):
 
     # ------------------------------------------------------------- painting
 
+    def _grid_step(self, rect: QRectF | QRect) -> float:
+        """LOD grid step: far zoom-out exposes hundreds of metres, and the
+        per-line Python draw calls made repaints 70-150 ms. Double the step
+        until each axis has at most MAX_GRID_LINES lines."""
+        step = GRID_M
+        while rect.width() / step > MAX_GRID_LINES or rect.height() / step > MAX_GRID_LINES:
+            step *= 2.0
+        return step
+
     def drawBackground(self, painter: QPainter, rect: QRectF | QRect) -> None:
         super().drawBackground(painter, rect)
         painter.setPen(QPen(QColor("#e0e0e0")))
-        i0 = math.floor(rect.left() / GRID_M)
-        i1 = math.ceil(rect.right() / GRID_M)
+        step = self._grid_step(rect)
+        i0 = math.floor(rect.left() / step)
+        i1 = math.ceil(rect.right() / step)
         for i in range(i0, i1 + 1):
-            x = i * GRID_M
+            x = i * step
             painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
-        j0 = math.floor(rect.top() / GRID_M)
-        j1 = math.ceil(rect.bottom() / GRID_M)
+        j0 = math.floor(rect.top() / step)
+        j1 = math.ceil(rect.bottom() / step)
         for j in range(j0, j1 + 1):
-            y = j * GRID_M
+            y = j * step
             painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
         painter.setPen(QPen(QColor("#9e9e9e"), 1, Qt.PenStyle.DashLine))
         painter.drawLine(QPointF(0.0, rect.top()), QPointF(0.0, rect.bottom()))

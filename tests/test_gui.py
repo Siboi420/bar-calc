@@ -7,17 +7,20 @@ pixel-based hit radius (10 px = 0.5 m at this scale) and half a grid cell.
 from __future__ import annotations
 
 import os
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QWheelEvent
 from PySide6.QtWidgets import QApplication, QComboBox
 
 from calc import calculate_bars
 from cli import case1_inputs
 from geometry_view import (
+    GRID_M,
+    MAX_GRID_LINES,
     ZOOM_MAX,
     ZOOM_MIN,
     ZOOM_STEP,
@@ -276,6 +279,36 @@ def test_crosshair_pixels_render_at_landing(qapp) -> None:
     assert any(orange(x, yy)
                for x in (img.width() - 1, img.width() - 2, img.width() - 3)
                for yy in rows)
+
+
+# ------------------------------------------------------------------ grid LOD
+
+def test_grid_step_lod_caps_line_count(qapp) -> None:
+    """Zoomed far out the grid step grows so a repaint stays cheap."""
+    canvas = GeometryCanvas()
+    # normal working zoom keeps the 100 mm grid
+    assert canvas._grid_step(QRectF(0, 0, 10, 10)) == GRID_M
+    # pathological default view: 1280x800 scene units exposed
+    rect = QRectF(0, 0, 1280, 800)
+    step = canvas._grid_step(rect)
+    assert step > GRID_M
+    assert rect.width() / step <= MAX_GRID_LINES
+    assert rect.height() / step <= MAX_GRID_LINES
+
+
+def test_unzoomed_repaint_is_fast(qapp) -> None:
+    """LOD grid regression: at the default scale-1.0 view a repaint used to
+    cost ~74 ms (grid drawn per pixel); must stay well under 25 ms."""
+    canvas = _canvas_with_points([(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                                 scale=1.0)
+    img = QImage(canvas.viewport().size(), QImage.Format.Format_RGB32)
+    painter = QPainter(img)
+    t0 = time.perf_counter()
+    for _ in range(20):
+        canvas.render(painter)
+    dt = (time.perf_counter() - t0) / 20
+    painter.end()
+    assert dt < 0.025, f"repaint too slow at default zoom: {dt:.3f} s"
 
 
 # ------------------------------------------------------- mesh dropdowns
