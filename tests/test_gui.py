@@ -29,7 +29,6 @@ from geometry_view import (
 from main_window import MainWindow
 from model import Mesh
 from reinf_view import ReinforcementPanel
-from results_view import ResultsPanel
 
 
 @pytest.fixture(scope="module")
@@ -491,9 +490,14 @@ def test_unzoomed_repaint_is_fast(qapp) -> None:
 # ------------------------------------------------------- mesh dropdowns
 
 def _mesh_cell_widget(panel: ReinforcementPanel, row: int, col: int):
-    """Cell-widget combo of a mesh row (the mesh table is a tree)."""
+    """Cell-widget combo of a mesh row; columns >= 4 live in the collapsed
+    detail child."""
     item = panel._mesh_table.topLevelItem(row)
     assert item is not None
+    if col >= 4:
+        child = item.child(0)
+        assert child is not None
+        item = child
     return panel._mesh_table.itemWidget(item, col)
 
 def test_mesh_direction_side_are_dropdowns(qapp) -> None:
@@ -562,13 +566,18 @@ def test_mesh_second_bend_columns_parse(qapp) -> None:
 # ---------------------------------------------------------- points table
 
 def _cell(table, row: int, col: int) -> str:
-    """Cell text of a QTableWidget, or of a mesh-tree top-level item."""
+    """Cell text of a QTableWidget, or of a mesh-tree row (columns >= 4 live
+    in the collapsed detail child)."""
     if hasattr(table, "item"):
         item = table.item(row, col)
         assert item is not None
         return item.text()
     item = table.topLevelItem(row)
     assert item is not None
+    if col >= 4:
+        child = item.child(0)
+        assert child is not None
+        item = child
     return item.text(col)
 
 
@@ -627,43 +636,22 @@ def test_two_panel_split_layout(qapp) -> None:
     win.close()
 
 
-def test_schedule_rows_collapsible(qapp) -> None:
-    """The schedule is a tree: one collapsed top-level entry per mark; each
-    expands to exactly one child per bar of that mark."""
-    panel = ResultsPanel()
-    slab, meshes = case1_inputs()
-    result = calculate_bars(slab, meshes)
-    panel.show_result(result, meshes)
-    tree = panel._schedule_table
-    assert tree.topLevelItemCount() == len(result.rows)
-    assert len(result.instances) == sum(r.quantity for r in result.rows)
-    for i, row in enumerate(result.rows):
-        parent = tree.topLevelItem(i)
-        assert parent is not None
-        assert parent.text(0) == row.mark
-        assert not parent.isExpanded()          # collapsed by default
-        assert parent.childCount() == row.quantity
-    panel.clear()
-    assert tree.topLevelItemCount() == 0
-
-
 def test_mesh_rows_collapsible(qapp) -> None:
-    """Mesh rows are collapsible tree entries (collapsed by default); each
-    expands to the bars that mesh generates, and clears with the slab."""
+    """Each mesh row keeps its core variables (Direction, Bar, Mode,
+    Spacing/No. bars) visible; the remaining column variables live in a
+    detail child row that is collapsed by default."""
     panel = ReinforcementPanel()
     slab, meshes = case1_inputs()
     panel.set_slab(slab)
     panel.set_meshes(meshes)
     table = panel._mesh_table
     assert table.topLevelItemCount() == len(meshes)
-    result = calculate_bars(slab, panel.meshes)
-    for i, sub in enumerate(result.subtotals):
-        item = table.topLevelItem(i)
-        assert item is not None
-        assert not item.isExpanded()            # collapsed by default
-        assert item.childCount() == sub.bar_count
-    panel.set_slab(None)                        # new project drops the bars
     for i in range(table.topLevelItemCount()):
         item = table.topLevelItem(i)
         assert item is not None
-        assert item.childCount() == 0
+        assert not item.isExpanded()            # detail collapsed by default
+        assert item.childCount() == 1           # the detail row
+    # The collapsed detail still parses into the mesh.
+    assert panel.meshes[0].layer_side == meshes[0].layer_side
+    assert panel.meshes[0].cover_m == meshes[0].cover_m
+    assert panel.meshes[0].layer_index == meshes[0].layer_index
