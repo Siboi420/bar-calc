@@ -490,16 +490,21 @@ def test_unzoomed_repaint_is_fast(qapp) -> None:
 
 # ------------------------------------------------------- mesh dropdowns
 
+def _mesh_cell_widget(panel: ReinforcementPanel, row: int, col: int):
+    """Cell-widget combo of a mesh row (the mesh table is a tree)."""
+    item = panel._mesh_table.topLevelItem(row)
+    assert item is not None
+    return panel._mesh_table.itemWidget(item, col)
+
 def test_mesh_direction_side_are_dropdowns(qapp) -> None:
     panel = ReinforcementPanel()
     _slab, meshes = case1_inputs()
     panel.set_meshes(meshes)
-    table = panel._mesh_table
-    dir0 = table.cellWidget(0, 0)
-    side0 = table.cellWidget(0, 5)
+    dir0 = _mesh_cell_widget(panel, 0, 0)
+    side0 = _mesh_cell_widget(panel, 0, 5)
     assert isinstance(dir0, QComboBox) and dir0.currentText() == "X"
     assert isinstance(side0, QComboBox) and side0.currentText() == "bottom"
-    dir1 = table.cellWidget(1, 0)
+    dir1 = _mesh_cell_widget(panel, 1, 0)
     assert isinstance(dir1, QComboBox) and dir1.currentText() == "Y"
     dir0.setCurrentIndex(dir0.findText("Y"))
     side0.setCurrentIndex(side0.findText("top"))
@@ -517,7 +522,7 @@ def test_mesh_mode_combo_count_mode(qapp) -> None:
     count_mesh = Mesh(direction="X", bar_type=meshes[0].bar_type,
                       spacing_m=0.150, n_bars=25)
     panel.set_meshes([count_mesh])
-    mode0 = panel._mesh_table.cellWidget(0, 2)
+    mode0 = _mesh_cell_widget(panel, 0, 2)
     assert isinstance(mode0, QComboBox) and mode0.currentText() == "No. bars"
     assert panel.meshes[0].n_bars == 25
     # 3.95 m inner extent / 25 rows -> 158 mm derived spacing in the preview.
@@ -557,9 +562,14 @@ def test_mesh_second_bend_columns_parse(qapp) -> None:
 # ---------------------------------------------------------- points table
 
 def _cell(table, row: int, col: int) -> str:
-    item = table.item(row, col)
+    """Cell text of a QTableWidget, or of a mesh-tree top-level item."""
+    if hasattr(table, "item"):
+        item = table.item(row, col)
+        assert item is not None
+        return item.text()
+    item = table.topLevelItem(row)
     assert item is not None
-    return item.text()
+    return item.text(col)
 
 
 def test_points_table_lists_vertices(qapp) -> None:
@@ -635,3 +645,25 @@ def test_schedule_rows_collapsible(qapp) -> None:
         assert parent.childCount() == row.quantity
     panel.clear()
     assert tree.topLevelItemCount() == 0
+
+
+def test_mesh_rows_collapsible(qapp) -> None:
+    """Mesh rows are collapsible tree entries (collapsed by default); each
+    expands to the bars that mesh generates, and clears with the slab."""
+    panel = ReinforcementPanel()
+    slab, meshes = case1_inputs()
+    panel.set_slab(slab)
+    panel.set_meshes(meshes)
+    table = panel._mesh_table
+    assert table.topLevelItemCount() == len(meshes)
+    result = calculate_bars(slab, panel.meshes)
+    for i, sub in enumerate(result.subtotals):
+        item = table.topLevelItem(i)
+        assert item is not None
+        assert not item.isExpanded()            # collapsed by default
+        assert item.childCount() == sub.bar_count
+    panel.set_slab(None)                        # new project drops the bars
+    for i in range(table.topLevelItemCount()):
+        item = table.topLevelItem(i)
+        assert item is not None
+        assert item.childCount() == 0
