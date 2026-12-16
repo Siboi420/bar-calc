@@ -46,8 +46,9 @@ def default_bar_library() -> list[BarType]:
 @dataclass
 class Mesh:
     """One mesh layer: bars of one direction and size, placed on one face
-    of the slab. The layer index is shared across faces: layer n is the
-    same depth for bottom and top meshes (counted up from the bottom cover)."""
+    of the slab. Layer numbering is shared across faces: bottom layers
+    count up from the bottom cover; top layers continue after them and
+    count down from the top cover."""
 
     direction: str                      # "X" = horizontal bars, "Y" = vertical
     bar_type: BarType
@@ -55,7 +56,7 @@ class Mesh:
     n_bars: int | None = None           # row/column count; wins over spacing_m when set
     cover_m: float | None = None        # override slab cover for this mesh
     layer_side: str = "bottom"          # "bottom" or "top"
-    layer_index: int = 0                # shared layer coordinate (0 = bottom cover layer)
+    layer_index: int = 0                # shared numbering (bottom: 0 = bottom cover layer)
     hook_angle_deg: int | None = None   # 90 / 135 / 180, None = no hooks
     hook_length_m: float | None = None  # per-end hook leg override (SI); wins over the angle formula
     bend2_angle_deg: int | None = None  # second bend at the end of the hook leg (requires a hook)

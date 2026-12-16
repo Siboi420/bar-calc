@@ -320,14 +320,25 @@ def test_hook_polyline_180_deg_offset() -> None:
 
 
 def test_layer_index_shared_across_faces() -> None:
-    """Bottom and top meshes with the same layer_index are the same layer:
-    the layer coordinate is shared and counted up from the bottom cover."""
+    """Shared numbering: bottom layers count up from the bottom cover;
+    top layers continue after them and count down from the top cover, so
+    the first top layer (max bottom layer + 1) sits on the top cover."""
     slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
                 cover_bottom_m=0.025, cover_top_m=0.025)
     d10 = BarType(name="D10", diameter_mm=10.0)
-    meshes = [Mesh(direction="X", bar_type=d10, spacing_m=0.150,
-                   layer_side=side, layer_index=2)
-              for side in ("bottom", "top")]
-    result = calculate_bars(slab, meshes)
-    expected = 0.025 + 0.010 / 2.0 + 2 * 0.010  # cover + db/2 + 2*db
-    assert all(abs(inst.z_m - expected) < 1e-12 for inst in result.instances)
+    bottom = Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                  layer_side="bottom", layer_index=0)
+    top_first = Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                     layer_side="top", layer_index=1)   # offset = 1
+    top_below = Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                     layer_side="top", layer_index=0)   # below the offset
+    result = calculate_bars(slab, [bottom, top_first, top_below])
+    by_mesh = {}
+    for inst in result.instances:
+        by_mesh.setdefault(inst.mesh_index, inst.z_m)
+    # Bottom layer 0: bottom cover line (25 + 5 = 30 mm).
+    assert abs(by_mesh[0] - 0.030) < 1e-12
+    # Top layer 1 (= offset): top cover line (150 - 25 - 5 = 120 mm).
+    assert abs(by_mesh[1] - 0.120) < 1e-12
+    # Top layer 0 < offset: one db above the top cover line.
+    assert abs(by_mesh[2] - 0.130) < 1e-12

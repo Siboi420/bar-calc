@@ -50,12 +50,12 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 
 ## Reinforcement / mesh specifics
 
-- Layer numbering is shared across faces: `calc._bar_z_m` puts layer n at
-  `cover_bottom + db/2 + n·db` for BOTH bottom and top meshes — the same
-  `layer_index` on either side is the same layer. Top meshes are NOT anchored
-  to the top cover for height (side only picks the plan cover and the hook
-  direction); place a top mat near the top face with a high layer index.
-  Asserted by `test_layer_index_shared_across_faces`.
+- Layer numbering is shared across faces (`calc._top_layer_offset` +
+  `_bar_z_m`): bottom layers count UP from the bottom cover (layer 0 =
+  bottom cover line); top layers continue after them (`offset = max bottom
+  layer + 1`) and count DOWN from the top cover — the first top layer sits
+  on the top cover line. A top layer index below the offset lands above the
+  top cover line. Asserted by `test_layer_index_shared_across_faces`.
 
 - Mesh rows support two placement modes via the Mode combo: "Spacing" (n =
   floor((L_db)/spacing)+1, centred) and "No. bars" (`Mesh.n_bars`, exactly n

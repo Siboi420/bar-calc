@@ -194,14 +194,26 @@ def _round_up_to_10mm(length_m: float) -> float:
     return math.ceil(mm / 10.0 - 1e-9) * 10.0 / 1000.0
 
 
-def _bar_z_m(slab: Slab, mesh: Mesh, db_m: float) -> float:
+def _top_layer_offset(meshes: list[Mesh]) -> int:
+    """First top-face layer index under the shared numbering: the top
+    layers continue after the bottom ones, so a layer index is unique
+    across the whole slab."""
+    bottom = [m.layer_index for m in meshes if m.layer_side == "bottom"]
+    return max(bottom) + 1 if bottom else 0
+
+
+def _bar_z_m(slab: Slab, mesh: Mesh, db_m: float, top_offset: int) -> float:
     """Centreline height above slab bottom for this mesh's layer.
 
-    The layer index is shared across faces: layer n sits at the same depth
-    for bottom and top meshes (counted up from the bottom cover), so a
-    bottom and a top mesh with the same layer_index are the same layer.
+    Layer numbering is shared across faces: bottom layers count UP from
+    the bottom cover (layer 0 = bottom cover layer); top layers continue
+    after them and count DOWN from the top cover — the first top layer
+    (`top_offset`) sits on the top cover.
     """
-    return slab.cover_bottom_m + db_m / 2.0 + mesh.layer_index * db_m
+    if mesh.layer_side == "bottom":
+        return slab.cover_bottom_m + db_m / 2.0 + mesh.layer_index * db_m
+    return (slab.thickness_m - slab.cover_top_m - db_m / 2.0
+            - (mesh.layer_index - top_offset) * db_m)
 
 
 def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = DEFAULT_LAP_COEFFICIENT_DB) -> CalculationResult:
@@ -210,6 +222,7 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
 
     instances: list[BarInstance] = []
     subtotals: list[MeshSubtotal] = []
+    top_layer_offset = _top_layer_offset(meshes)
 
     for mesh_index, mesh in enumerate(meshes):
         offset = _offset_polygon(slab, mesh)
@@ -226,7 +239,7 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
         span_m = (maxy - miny) if mesh.direction == "X" else (maxx - minx)
         effective_spacing_m = span_m / mesh.n_bars if mesh.n_bars else mesh.spacing_m
 
-        z_m = _bar_z_m(slab, mesh, db_m)
+        z_m = _bar_z_m(slab, mesh, db_m, top_layer_offset)
         mesh_length_m = 0.0
         mesh_weight_kg = 0.0
         mesh_bar_count = 0
