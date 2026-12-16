@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QKeySequence,
@@ -19,6 +19,7 @@ from PySide6.QtGui import (
     QPainter,
     QPen,
     QShortcut,
+    QTransform,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
@@ -26,10 +27,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QGraphicsEllipseItem,
-    QGraphicsLineItem,
     QGraphicsScene,
-    QGraphicsTextItem,
     QGraphicsView,
     QHBoxLayout,
     QLabel,
@@ -43,12 +41,19 @@ from model import Slab
 from units import m_to_mm, mm_to_m
 
 GRID_M = 0.100        # 100 mm snap grid
-HANDLE_R_M = 0.030    # visual radius of a vertex handle
-HIT_RADIUS_M = 0.080  # click tolerance around a vertex
 MIN_VERTICES = 3
 ZOOM_STEP = 1.2       # wheel zoom factor per notch
 ZOOM_MIN = 0.05       # cumulative-zoom clamp bounds (relative to base/fit view)
 ZOOM_MAX = 50.0
+# Overlays are drawn in device pixels (drawForeground) so stroke widths,
+# fonts, handle sizes and click tolerance stay constant on screen at any zoom.
+EDGE_PEN_PX = 2       # edge stroke width
+LABEL_FONT_PX = 12    # length-label / dimension text size
+HANDLE_R_PX = 4       # vertex handle radius
+HIT_RADIUS_PX = 10    # click tolerance around a vertex
+EDGE_COLOR = "#1f77b4"
+LABEL_COLOR = "#555555"
+CROSSHAIR_COLOR = "#ff7f0e"
 
 
 def snap(p: tuple[float, float]) -> tuple[float, float]:
@@ -102,8 +107,8 @@ class GeometryCanvas(QGraphicsView):
         self._scene = QGraphicsScene()
         super().__init__(self._scene)
         self._points: list[tuple[float, float]] = []
-        self._handles: list[QGraphicsEllipseItem] = []
-        self._edges: list[tuple[QGraphicsLineItem, QGraphicsTextItem]] = []
+        self._cursor: QPointF | None = None      # raw cursor, scene units
+        self._landing: QPointF | None = None     # where the next click lands
         self._drag_index: int | None = None
         self._history: list[list[tuple[float, float]]] = []  # pre-edit snapshots
         self._zoom = 1.0          # cumulative wheel-zoom factor vs base transform
@@ -178,42 +183,118 @@ class GeometryCanvas(QGraphicsView):
         painter.drawLine(QPointF(rect.left(), 0.0), QPointF(rect.right(), 0.0))
 
     def rebuild(self) -> None:
-        self._scene.clear()
-        self._handles.clear()
-        self._edges.clear()
-        edge_pen = QPen(QColor("#1f77b4"), 2)
-        handle_pen = QPen(QColor("#d62728"), 1)
-        handle_brush = QColor("#ffffff")
+        self.viewport().update()
+
+    def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:
+        """Overlays drawn in device pixels: constant stroke width, font and
+        handle size at any zoom. ``t`` maps scene → device; every overlay is
+        positioned via ``t.map`` after resetting the painter transform."""
         n = len(self._points)
-        for i in range(n):
-            a = self._points[i]
-            b = self._points[(i + 1) % n]
-            line = self._scene.addLine(a[0], a[1], b[0], b[1], edge_pen)
-            length_mm = m_to_mm(math.hypot(b[0] - a[0], b[1] - a[1]))
-            label = self._scene.addText(f"{length_mm:.0f}")
-            label.setDefaultTextColor(QColor("#555555"))
-            label.setPos((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0 - 0.14)
-            self._edges.append((line, label))
-        for i, p in enumerate(self._points):
-            handle = self._scene.addEllipse(
-                p[0] - HANDLE_R_M, p[1] - HANDLE_R_M, 2 * HANDLE_R_M, 2 * HANDLE_R_M,
-                handle_pen, handle_brush,
+        if n == 0 and self._landing is None:
+            return
+        t = painter.worldTransform()
+        painter.save()
+        painter.resetTransform()
+        if n >= 2:
+            pts = [t.map(QPointF(x, y)) for x, y in self._points]
+            painter.setPen(QPen(QColor(EDGE_COLOR), EDGE_PEN_PX))
+            for i in range(n):
+                painter.drawLine(pts[i], pts[(i + 1) % n])
+            font = painter.font()
+            font.setPixelSize(LABEL_FONT_PX)
+            painter.setFont(font)
+            painter.setPen(QColor(LABEL_COLOR))
+            for i in range(n):
+                a, b = self._points[i], self._points[(i + 1) % n]
+                length_mm = m_to_mm(math.hypot(b[0] - a[0], b[1] - a[1]))
+                mid = t.map(QPointF((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0))
+                painter.drawText(
+                    QRectF(mid.x() - 500, mid.y() - 14 - LABEL_FONT_PX, 1000, LABEL_FONT_PX),
+                    int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+                    f"{length_mm:.0f}",
+                )
+        painter.setBrush(QColor("#ffffff"))
+        painter.setPen(QPen(QColor("#d62728")))
+        for x, y in self._points:
+            d = t.map(QPointF(x, y))
+            painter.drawEllipse(d, HANDLE_R_PX, HANDLE_R_PX)
+        if self._landing is not None:
+            self._draw_crosshair(painter, t)
+            if n >= 1:
+                self._draw_dimension(painter, t)
+        painter.restore()
+
+    def _draw_crosshair(self, painter: QPainter, t: QTransform) -> None:
+        """Full-screen crosshair at the tentative landing point."""
+        landing = self._landing
+        if landing is None:
+            return
+        d = t.map(landing)
+        w = self.viewport().width()
+        h = self.viewport().height()
+        painter.setPen(QPen(QColor(CROSSHAIR_COLOR), 1))
+        painter.drawLine(0, int(d.y()), w - 1, int(d.y()))
+        painter.drawLine(int(d.x()), 0, int(d.x()), h - 1)
+
+    def _draw_dimension(self, painter: QPainter, t: QTransform) -> None:
+        """Live distance between the last vertex and the tentative point."""
+        landing = self._landing
+        if landing is None:
+            return
+        last = t.map(QPointF(*self._points[-1]))
+        land = t.map(landing)
+        dx, dy = land.x() - last.x(), land.y() - last.y()
+        length = math.hypot(dx, dy)
+        if length < 1e-6:
+            return
+        u = QPointF(-dy / length, dx / length)   # perpendicular to the line
+        if len(self._points) >= 2:
+            cx = sum(p[0] for p in self._points) / len(self._points)
+            cy = sum(p[1] for p in self._points) / len(self._points)
+            c = t.map(QPointF(cx, cy))
+            if u.x() * (c.x() - last.x()) + u.y() * (c.y() - last.y()) > 0:
+                u = -u                          # offset away from the centroid
+        off = 28.0
+        a = QPointF(last.x() + u.x() * off, last.y() + u.y() * off)
+        b = QPointF(land.x() + u.x() * off, land.y() + u.y() * off)
+        painter.setPen(QPen(QColor(LABEL_COLOR), 1))
+        painter.drawLine(a, b)
+        for p in (a, b):                        # 8 px perpendicular end ticks
+            painter.drawLine(
+                QPointF(p.x() - u.x() * 4, p.y() - u.y() * 4),
+                QPointF(p.x() + u.x() * 4, p.y() + u.y() * 4),
             )
-            handle.setData(0, i)
-            self._handles.append(handle)
+        font = painter.font()
+        font.setPixelSize(LABEL_FONT_PX)
+        painter.setFont(font)
+        dist_mm = m_to_mm(math.hypot(landing.x() - self._points[-1][0],
+                                     landing.y() - self._points[-1][1]))
+        mx, my = (a.x() + b.x()) / 2.0, (a.y() + b.y()) / 2.0 - 4
+        painter.drawText(
+            QRectF(mx - 500, my - LABEL_FONT_PX, 1000, LABEL_FONT_PX),
+            int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+            f"{dist_mm:.0f}",
+        )
 
     # ------------------------------------------------------------- mouse
 
     def _handle_at(self, scene_pos: QPointF) -> int | None:
         best: int | None = None
-        best_dist = HIT_RADIUS_M
-        for i, handle in enumerate(self._handles):
-            centre = handle.sceneBoundingRect().center()
-            dist = math.hypot(centre.x() - scene_pos.x(), centre.y() - scene_pos.y())
+        best_dist = HIT_RADIUS_PX / self.transform().m11()  # px → scene units
+        for i, (x, y) in enumerate(self._points):
+            dist = math.hypot(x - scene_pos.x(), y - scene_pos.y())
             if dist < best_dist:
                 best_dist = dist
                 best = i
         return best
+
+    def _landing_point(self, cursor: QPointF) -> QPointF:
+        """Where the next left-click will land: the same ortho + grid snap
+        the press handler applies."""
+        target = cursor
+        if self.ortho_mode and self._points:
+            target = self._snap_ortho(target, len(self._points))
+        return QPointF(*snap((target.x(), target.y())))
 
     def _snap_ortho(self, target: QPointF, index: int) -> QPointF:
         """Project the cursor onto the nearest 45° ray from the predecessor."""
@@ -268,10 +349,15 @@ class GeometryCanvas(QGraphicsView):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         scene_pos = self.mapToScene(event.position().toPoint())
         if self._drag_index is None:
+            self._cursor = scene_pos
+            self._landing = self._landing_point(scene_pos)
             self.readout.emit(
                 f"x = {m_to_mm(scene_pos.x()):.0f} mm, y = {m_to_mm(scene_pos.y()):.0f} mm"
             )
+            self.viewport().update()
             return
+        self._cursor = None
+        self._landing = None
         index = self._drag_index
         target = scene_pos
         if self.ortho_mode:
@@ -291,6 +377,11 @@ class GeometryCanvas(QGraphicsView):
             f"Vertex {index + 1}: x = {m_to_mm(b[0]):.0f} mm, y = {m_to_mm(b[1]):.0f} mm | "
             f"edges {prev_len:.0f} / {next_len:.0f} mm"
         )
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._cursor = None
+        self._landing = None
+        self.viewport().update()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y()
@@ -382,7 +473,9 @@ class GeometryPanel(QWidget):
         self._perimeter_label = QLabel("Perimeter: —")
         self._status_label = QLabel("Left-click adds a vertex; drag moves; right-click deletes; "
                                     "double-click edits numerically; Shift = orthogonal; "
-                                    "wheel = zoom; Ctrl+Z = undo.")
+                                    "wheel = zoom; Ctrl+Z = undo. The crosshair previews "
+                                    "where the next vertex lands; the dimension line "
+                                    "measures from the last vertex.")
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.canvas, stretch=1)

@@ -1,8 +1,8 @@
 """GUI tests for geometry editing (undo / ortho / zoom) and mesh dropdowns.
 
 Runs offscreen (no display needed). Synthetic mouse events are issued at a
-20 px/m scale so pixel rounding (<= ~0.035 m) stays well inside the 0.08 m
-hit radius and half a grid cell.
+20 px/m scale so pixel rounding (<= ~0.035 m) stays well inside the
+pixel-based hit radius (10 px = 0.5 m at this scale) and half a grid cell.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QWheelEvent
 from PySide6.QtWidgets import QApplication, QComboBox
 
 from calc import calculate_bars
@@ -40,12 +40,14 @@ def _click_event(view_pos: QPointF, event_type: QEvent.Type,
                        Qt.KeyboardModifier.NoModifier)
 
 
-def _canvas_with_points(points: list[tuple[float, float]]) -> GeometryCanvas:
-    """Canvas at 20 px/m so synthetic clicks land within ~0.035 m of target."""
+def _canvas_with_points(points: list[tuple[float, float]],
+                        scale: float = 20.0) -> GeometryCanvas:
+    """Canvas at ``scale`` px/m so synthetic clicks land within ~0.035 m
+    of the target (at the default 20 px/m scale)."""
     canvas = GeometryCanvas()
     canvas.resize(640, 480)
     canvas.set_points(points)
-    canvas.scale(20.0, 20.0)
+    canvas.scale(scale, scale)
     return canvas
 
 
@@ -173,6 +175,107 @@ def test_ortho_off_keeps_raw_snapped_click(qapp) -> None:
     cursor = canvas.mapToScene(vp.toPoint())
     assert canvas.points_m[1] == snap((cursor.x(), cursor.y()))
     assert canvas.points_m[1][1] != 0.0   # not projected onto an axis
+
+
+# ------------------------------------------------------ canvas overlays
+
+def test_crosshair_tracks_landing_point(qapp) -> None:
+    canvas = _canvas_with_points([(0.0, 0.0)])
+    vp = _view_point(canvas, 1.0, 0.3)
+    canvas.mouseMoveEvent(_click_event(vp, QEvent.Type.MouseMove,
+                                       Qt.MouseButton.NoButton))
+    cursor = canvas.mapToScene(vp.toPoint())
+    assert canvas._landing == QPointF(*snap((cursor.x(), cursor.y())))
+    canvas.ortho_mode = True
+    canvas.mouseMoveEvent(_click_event(vp, QEvent.Type.MouseMove,
+                                       Qt.MouseButton.NoButton))
+    # nearest 45° ray from the predecessor (0, 0) is the x-axis here
+    assert canvas._landing == QPointF(1.0, 0.0)
+    # a drag hides the preview
+    grab = _view_point(canvas, 0.0, 0.0)
+    canvas.mousePressEvent(_click_event(grab, QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.LeftButton))
+    canvas.mouseMoveEvent(_click_event(vp, QEvent.Type.MouseMove,
+                                       Qt.MouseButton.NoButton))
+    assert canvas._cursor is None and canvas._landing is None
+
+
+def test_handle_hit_radius_screen_relative(qapp) -> None:
+    pts = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)]
+    canvas = _canvas_with_points(pts, scale=20.0)   # tolerance 10 px = 0.5 m
+    vp = _view_point(canvas, 0.25, 0.0)
+    canvas.mousePressEvent(_click_event(vp, QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.LeftButton))
+    assert canvas._drag_index == 0                  # 0.25 m < 0.5 m → hit
+    canvas.mouseReleaseEvent(_click_event(vp, QEvent.Type.MouseButtonRelease,
+                                          Qt.MouseButton.LeftButton))
+    canvas = _canvas_with_points(pts, scale=100.0)  # tolerance 10 px = 0.1 m
+    vp = _view_point(canvas, 0.25, 0.0)
+    canvas.mousePressEvent(_click_event(vp, QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.LeftButton))
+    assert canvas._drag_index is None               # 0.25 m > 0.1 m → miss
+    assert len(canvas.points_m) == 4                # the miss added a vertex
+
+
+def _render(canvas: GeometryCanvas) -> QImage:
+    canvas.show()
+    img = QImage(canvas.viewport().size(), QImage.Format.Format_RGB32)
+    img.fill(QColor("#ffffff"))
+    painter = QPainter(img)
+    canvas.render(painter)
+    painter.end()
+    return img
+
+
+def _blue_run(img: QImage, x: int) -> int:
+    """Longest vertical run of #1f77b4-family pixels in column x."""
+    best = run = 0
+    for y in range(img.height()):
+        px = QColor(img.pixel(x, y))
+        if px.blue() > px.red() + 40 and px.blue() > 100:
+            run += 1
+            best = max(best, run)
+        else:
+            run = 0
+    return best
+
+
+def test_render_constant_stroke_width(qapp) -> None:
+    """A horizontal edge's stroke is the same pixel width at any zoom."""
+    pts = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)]
+    runs = []
+    for scale in (20.0, 100.0):
+        canvas = _canvas_with_points(pts, scale=scale)
+        img = _render(canvas)
+        mid = canvas.mapFromScene(QPointF(1.0, 0.0))
+        assert 0 < mid.x() < img.width() and 0 < mid.y() < img.height()
+        runs.append(_blue_run(img, round(mid.x())))
+    assert all(r >= 1 for r in runs)
+    assert abs(runs[0] - runs[1]) <= 1
+
+
+def test_crosshair_pixels_render_at_landing(qapp) -> None:
+    """End-to-end: crosshair pixels appear at the landing point's device row
+    (device-coordinate alignment check)."""
+    canvas = _canvas_with_points([])   # crosshair shows with zero points too
+    vp = _view_point(canvas, 1.0, 0.3)
+    canvas.mouseMoveEvent(_click_event(vp, QEvent.Type.MouseMove,
+                                       Qt.MouseButton.NoButton))
+    img = _render(canvas)
+    landing = canvas._landing
+    assert landing is not None
+    land = canvas.mapFromScene(landing)
+    y = round(land.y())
+
+    def orange(x: int, yy: int) -> bool:
+        px = QColor(img.pixel(x, yy))
+        return px.red() > 200 and px.green() > px.blue() and px.blue() < 100
+
+    rows = range(max(0, y - 1), min(img.height(), y + 2))
+    assert any(orange(x, yy) for x in (0, 1, 2) for yy in rows)
+    assert any(orange(x, yy)
+               for x in (img.width() - 1, img.width() - 2, img.width() - 3)
+               for yy in rows)
 
 
 # ------------------------------------------------------- mesh dropdowns
