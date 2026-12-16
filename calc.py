@@ -1,0 +1,226 @@
+"""Rebar length and weight calculation. Everything internal is SI (metres, kg).
+
+Pipeline per mesh:
+  1. Offset the slab polygon inward by the mesh cover (shapely buffer(-cover),
+     mitred joins so rectangular slabs stay rectangular).
+  2. Place centrelines across the offset polygon's extent perpendicular to the
+     bar direction: n = floor((L_inner - db)/spacing) + 1, rows centred so both
+     edge gaps are equal.
+  3. Clip each centreline against the offset polygon; EVERY resulting segment
+     is one bar (never a bounding box, short stubs are kept — an L-shaped slab
+     yields multiple distinct lengths per direction).
+  4. plan length = clipped length + extension at both ends; hooks add straight
+     extensions and subtract bend deductions per hooked end; laps add
+     lap_coefficient * db per lap.
+  5. weight = cutting_length * unit_mass (unrounded); schedule rounds cutting
+     lengths UP to 10 mm for fabrication but weights keep unrounded values.
+"""
+from __future__ import annotations
+
+import itertools
+import math
+from dataclasses import replace
+
+from shapely import Geometry
+from shapely.geometry import GeometryCollection, LineString, MultiLineString, Polygon
+
+from model import BarInstance, CalculationResult, Mesh, MeshSubtotal, ScheduleRow, Slab
+from units import mm_to_m
+
+# --- Hook geometry factors (multiples of bar diameter db) -------------------
+# Straight hook extensions, ACI 318R / SNI 2847 style simplification.
+HOOK_EXTENSION_FACTOR_DB: dict[int, float] = {90: 12.0, 135: 6.0, 180: 4.0}
+# Minimum straight extension of a 180-degree (seismic) hook, SNI 2847 / ACI 318.
+HOOK_MIN_EXTENSION_M = 0.065  # >= 65 mm
+# Bend deductions applied per hooked end, ACI 318R-style bend allowance.
+BEND_DEDUCTION_FACTOR_DB: dict[int, float] = {90: 2.0, 135: 2.0, 180: 1.5}
+# Default lap allowance: ~40 * db per lap (editable via lap_coefficient_db).
+DEFAULT_LAP_COEFFICIENT_DB = 40.0
+
+_EPS_LENGTH_M = 1e-9  # below this a "segment" is a degenerate point, not a bar
+
+Point = tuple[float, float]
+
+
+def _mesh_cover_m(slab: Slab, mesh: Mesh) -> float:
+    """Mesh cover override wins; otherwise the slab cover of that face."""
+    if mesh.cover_m is not None and mesh.cover_m > 0.0:
+        return mesh.cover_m
+    if mesh.layer_side == "bottom":
+        return slab.cover_bottom_m
+    return slab.cover_top_m
+
+
+def _offset_polygon(slab: Slab, mesh: Mesh) -> Polygon:
+    """Slab polygon buffered inward by the mesh cover. Mitred joins keep
+    rectangular inner regions sharp instead of rounding corners."""
+    poly = Polygon(slab.points_m)
+    if not poly.is_valid:
+        raise ValueError("Slab polygon is self-intersecting or invalid")
+    offset = poly.buffer(-_mesh_cover_m(slab, mesh), join_style="mitre")
+    if offset.is_empty:
+        raise ValueError(
+            f"Offset with cover {_mesh_cover_m(slab, mesh):.3f} m consumes the whole slab; "
+            "reduce cover or check polygon size")
+    return offset
+
+
+def _bar_positions(axis_min_m: float, axis_max_m: float, db_m: float, spacing_m: float) -> list[float]:
+    """Centre positions of mesh rows across one axis of the offset polygon.
+
+    Count per spec: n = floor((L_inner - db)/spacing) + 1; rows are centred so
+    the gap from the boundary to the first/last bar face is equal on both sides.
+    """
+    span_m = axis_max_m - axis_min_m
+    n = math.floor((span_m - db_m) / spacing_m) + 1
+    if n <= 0:
+        return []
+    edge_gap_m = (span_m - (n - 1) * spacing_m) / 2.0
+    return [axis_min_m + edge_gap_m + i * spacing_m for i in range(n)]
+
+
+def _iter_line_strings(geom: Geometry) -> list[LineString]:
+    """Flatten any intersection result into its contiguous LineString parts."""
+    if isinstance(geom, LineString):
+        return [geom]
+    if isinstance(geom, (MultiLineString, GeometryCollection)):
+        parts: list[LineString] = []
+        for part in geom.geoms:
+            parts.extend(_iter_line_strings(part))
+        return parts
+    return []
+
+
+def _clip_segments(poly: Polygon, start_m: Point, end_m: Point) -> list[tuple[Point, Point]]:
+    """Intersect a centreline with the offset polygon; return every segment."""
+    geom = poly.intersection(LineString([start_m, end_m]))
+    if geom is None or geom.is_empty:
+        return []
+    segments: list[tuple[Point, Point]] = []
+    for part in _iter_line_strings(geom):
+        coords: list[Point] = [(float(x), float(y)) for x, y in part.coords]
+        for a, b in itertools.pairwise(coords):
+            segments.append((a, b))
+    return segments
+
+
+def _cutting_length_m(clipped_len_m: float, mesh: Mesh, db_m: float, lap_coefficient_db: float) -> float:
+    length = clipped_len_m + 2.0 * mesh.extend_into_support_m
+    if mesh.hook_angle_deg is not None:
+        extension = HOOK_EXTENSION_FACTOR_DB[mesh.hook_angle_deg] * db_m
+        if mesh.hook_angle_deg == 180:
+            extension = max(extension, HOOK_MIN_EXTENSION_M)
+        deduction = BEND_DEDUCTION_FACTOR_DB[mesh.hook_angle_deg] * db_m
+        length += 2.0 * (extension - deduction)  # hooks at both ends of the bar
+    length += mesh.lap * lap_coefficient_db * db_m
+    return length
+
+
+def _round_up_to_10mm(length_m: float) -> float:
+    """Fabrication rounding: round cutting length UP to the next 10 mm."""
+    mm = round(length_m * 1000.0, 6)  # kill float noise at micron level
+    return math.ceil(mm / 10.0 - 1e-9) * 10.0 / 1000.0
+
+
+def _bar_z_m(slab: Slab, mesh: Mesh, db_m: float) -> float:
+    """Centreline height above slab bottom for this mesh's layer."""
+    if mesh.layer_side == "bottom":
+        # Layer 0 sits on the bottom cover; further layers stack upward by db.
+        return slab.cover_bottom_m + db_m / 2.0 + mesh.layer_index * db_m
+    # Top mesh: layer 0 hangs below the top cover; further layers go downward.
+    return slab.thickness_m - slab.cover_top_m - db_m / 2.0 - mesh.layer_index * db_m
+
+
+def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = DEFAULT_LAP_COEFFICIENT_DB) -> CalculationResult:
+    """Run the full take-off for a slab and its mesh list."""
+    slab_area_m2 = Polygon(slab.points_m).area
+
+    instances: list[BarInstance] = []
+    subtotals: list[MeshSubtotal] = []
+
+    for mesh_index, mesh in enumerate(meshes):
+        offset = _offset_polygon(slab, mesh)
+        db_m = mm_to_m(mesh.bar_type.diameter_mm)
+        minx, miny, maxx, maxy = offset.bounds
+
+        centrelines: list[tuple[Point, Point]] = []  # one entry per row/column axis
+        if mesh.direction == "X":
+            # Horizontal bars: rows spaced across the Y extent of the offset region.
+            for y in _bar_positions(miny, maxy, db_m, mesh.spacing_m):
+                centrelines.append(((minx, y), (maxx, y)))
+        else:
+            # Vertical bars: columns spaced across the X extent.
+            for x in _bar_positions(minx, maxx, db_m, mesh.spacing_m):
+                centrelines.append(((x, miny), (x, maxy)))
+
+        z_m = _bar_z_m(slab, mesh, db_m)
+        mesh_length_m = 0.0
+        mesh_weight_kg = 0.0
+        mesh_bar_count = 0
+
+        for start, end in centrelines:
+            for seg_start, seg_end in _clip_segments(offset, start, end):
+                clipped_len_m = math.dist(seg_start, seg_end)
+                if clipped_len_m < _EPS_LENGTH_M:
+                    continue  # degenerate point contact, not a bar
+                plan_len_m = clipped_len_m + 2.0 * mesh.extend_into_support_m
+                cut_len_m = _cutting_length_m(clipped_len_m, mesh, db_m, lap_coefficient_db)
+                weight_kg = cut_len_m * mesh.bar_type.unit_mass
+                instances.append(BarInstance(
+                    mark="",  # filled after schedule grouping
+                    mesh_index=mesh_index,
+                    direction=mesh.direction,
+                    bar_type=mesh.bar_type,
+                    centreline_m=(seg_start, seg_end),
+                    z_m=z_m,
+                    plan_length_m=plan_len_m,
+                    cutting_length_m=cut_len_m,
+                    weight_kg=weight_kg,
+                ))
+                mesh_length_m += cut_len_m
+                mesh_weight_kg += weight_kg
+                mesh_bar_count += 1
+
+        subtotals.append(MeshSubtotal(mesh_index, mesh_bar_count, mesh_length_m, mesh_weight_kg))
+
+    # --- Schedule: group identical bars (type + cutting length rounded up to 10 mm)
+    groups: dict[tuple[str, float], list[BarInstance]] = {}
+    order: list[tuple[str, float]] = []
+    for inst in instances:
+        key = (inst.bar_type.name, _round_up_to_10mm(inst.cutting_length_m))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(inst)
+
+    rows: list[ScheduleRow] = []
+    marked_instances: list[BarInstance] = []
+    for i, key in enumerate(order):
+        members = groups[key]
+        mark = f"B{i + 1}"
+        cut_mm = key[1] * 1000.0
+        rows.append(ScheduleRow(
+            mark=mark,
+            bar_type_name=key[0],
+            diameter_mm=members[0].bar_type.diameter_mm,
+            cutting_length_m=cut_mm / 1000.0,
+            quantity=len(members),
+            total_length_m=sum(m.cutting_length_m for m in members),
+            total_weight_kg=sum(m.weight_kg for m in members),
+        ))
+        for m in members:
+            marked_instances.append(replace(m, mark=mark))
+
+    grand_len = sum(r.total_length_m for r in rows)
+    grand_wt = sum(r.total_weight_kg for r in rows)
+    ratio = grand_wt / slab_area_m2 if slab_area_m2 > 0 else 0.0
+
+    return CalculationResult(
+        instances=marked_instances,
+        subtotals=subtotals,
+        rows=rows,
+        grand_total_length_m=grand_len,
+        grand_total_weight_kg=grand_wt,
+        slab_area_m2=slab_area_m2,
+        reinforcement_ratio_kg_per_m2=ratio,
+    )

@@ -1,0 +1,63 @@
+"""Round-trip test: save a project, load it back, compare field by field."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from model import BarType, Mesh, Slab
+from project_io import load_project, save_project
+
+
+def _sample_project() -> tuple[Slab, list[Mesh]]:
+    slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.15, cover_bottom_m=0.025, cover_top_m=0.025)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    meshes = [
+        Mesh(direction="X", bar_type=d10, spacing_m=0.150),
+        Mesh(direction="Y", bar_type=BarType(name="D8", diameter_mm=8.0),
+             spacing_m=0.200, layer_side="top", hook_angle_deg=135, lap=2),
+    ]
+    return slab, meshes
+
+
+def test_round_trip_preserves_every_field(tmp_path: Path) -> None:
+    slab, meshes = _sample_project()
+    path = tmp_path / "project.json"
+    save_project(str(path), slab, meshes)
+
+    loaded_slab, loaded_meshes = load_project(str(path))
+
+    assert loaded_slab.points_m == slab.points_m
+    assert loaded_slab.thickness_m == pytest.approx(slab.thickness_m)
+    assert loaded_slab.cover_bottom_m == pytest.approx(slab.cover_bottom_m)
+    assert loaded_slab.cover_top_m == pytest.approx(slab.cover_top_m)
+    assert len(loaded_meshes) == len(meshes)
+    for original, restored in zip(meshes, loaded_meshes, strict=True):
+        assert restored.direction == original.direction
+        assert restored.bar_type.name == original.bar_type.name
+        assert restored.bar_type.diameter_mm == pytest.approx(original.bar_type.diameter_mm)
+        assert restored.spacing_m == pytest.approx(original.spacing_m)
+        assert restored.layer_side == original.layer_side
+        assert restored.hook_angle_deg == original.hook_angle_deg
+        assert restored.lap == original.lap
+
+
+def test_missing_file_raises_runtime_error(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="Could not read"):
+        load_project(str(tmp_path / "nope.json"))
+
+
+def test_invalid_json_raises_runtime_error(tmp_path: Path) -> None:
+    path = tmp_path / "broken.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="not valid JSON"):
+        load_project(str(path))
+
+
+def test_wrong_version_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "old.json"
+    path.write_text('{"version": 99}', encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Unsupported project version"):
+        load_project(str(path))
