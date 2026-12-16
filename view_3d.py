@@ -10,7 +10,6 @@ QThreadPool worker if a slab ever needs more).
 """
 from __future__ import annotations
 
-import math
 from typing import cast
 
 import mapbox_earcut
@@ -65,32 +64,24 @@ def build_slab_mesh(slab: Slab) -> pv.PolyData:
     return pv.PolyData(pts, faces=np.asarray(faces, dtype=np.int64))
 
 
-def _extended_endpoints(inst: BarInstance) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Clip segment extended at both ends by half the plan-vs-clip difference.
-
-    shortcut: hooks/laps appear as straight stubs along the bar axis; bend
-    radii and lap overlaps are not modelled — fine for a take-off viewer.
-    """
-    a, b = inst.centreline_m
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    length = math.hypot(dx, dy)
-    if length <= 0.0:
-        return a, b
-    ext = max(inst.plan_length_m - length, 0.0) / 2.0
-    ux, uy = dx / length, dy / length
-    return ((a[0] - ux * ext, a[1] - uy * ext), (b[0] + ux * ext, b[1] + uy * ext))
-
-
 def build_bar_lines(instances: list[BarInstance]) -> pv.PolyData:
-    """One polyline-per-bar mesh (lines only; the caller tubes it)."""
+    """One polyline-per-bar mesh (lines only; the caller tubes it).
+
+    Each bar's 3D drawing polyline (centreline plus extension and hook legs)
+    is emitted as consecutive two-point cells — every cell stays a straight
+    two-point segment so cut-plane truncation remains exact. Points are
+    duplicated per cell; that keeps truncate_for_cut's pairing invariant.
+
+    shortcut: lap overlaps are not modelled; hooks bend at the bar end.
+    """
     pts: list[tuple[float, float, float]] = []
     lines: list[int] = []
     for inst in instances:
-        (ax, ay), (bx, by) = _extended_endpoints(inst)
-        z = inst.z_m
-        base = len(pts)
-        pts += [(ax, ay, z), (bx, by, z)]
-        lines += [2, base, base + 1]
+        poly = inst.polyline_m
+        for i in range(len(poly) - 1):
+            base = len(pts)
+            pts += [poly[i], poly[i + 1]]
+            lines += [2, base, base + 1]
     return pv.PolyData(np.asarray(pts, dtype=np.float64),
                        lines=np.asarray(lines, dtype=np.int64))
 

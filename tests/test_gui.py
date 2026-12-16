@@ -26,6 +26,7 @@ from geometry_view import (
     GeometryPanel,
     snap,
 )
+from model import Mesh
 from reinf_view import ReinforcementPanel
 
 
@@ -493,7 +494,7 @@ def test_mesh_direction_side_are_dropdowns(qapp) -> None:
     panel.set_meshes(meshes)
     table = panel._mesh_table
     dir0 = table.cellWidget(0, 0)
-    side0 = table.cellWidget(0, 4)
+    side0 = table.cellWidget(0, 5)
     assert isinstance(dir0, QComboBox) and dir0.currentText() == "X"
     assert isinstance(side0, QComboBox) and side0.currentText() == "bottom"
     dir1 = table.cellWidget(1, 0)
@@ -503,6 +504,24 @@ def test_mesh_direction_side_are_dropdowns(qapp) -> None:
     parsed = panel.meshes
     assert [m.direction for m in parsed] == ["Y", "Y"]
     assert parsed[0].layer_side == "top"
+
+
+def test_mesh_mode_combo_count_mode(qapp) -> None:
+    """The Mode combo drives n_bars parsing; count-mode previews report the
+    derived spacing; switching back to Spacing mode drops n_bars."""
+    panel = ReinforcementPanel()
+    slab, meshes = case1_inputs()
+    panel.set_slab(slab)
+    count_mesh = Mesh(direction="X", bar_type=meshes[0].bar_type,
+                      spacing_m=0.150, n_bars=25)
+    panel.set_meshes([count_mesh])
+    mode0 = panel._mesh_table.cellWidget(0, 2)
+    assert isinstance(mode0, QComboBox) and mode0.currentText() == "No. bars"
+    assert panel.meshes[0].n_bars == 25
+    # 3.95 m inner extent / 25 rows -> 158 mm derived spacing in the preview.
+    assert "derived spacing 158 mm" in panel._preview_label.text()
+    mode0.setCurrentIndex(0)
+    assert panel.meshes[0].n_bars is None
 
 
 # ---------------------------------------------------------- points table

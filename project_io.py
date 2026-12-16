@@ -8,7 +8,8 @@ from pathlib import Path
 
 from model import BarType, Mesh, Slab
 
-PROJECT_VERSION = 1
+PROJECT_VERSION = 2          # v2: Mesh.n_bars (count mode); v1 files load as n_bars=None
+SUPPORTED_VERSIONS = (1, 2)
 
 
 def save_project(path: str, slab: Slab, meshes: list[Mesh]) -> None:
@@ -38,10 +39,10 @@ def load_project(path: str) -> tuple[Slab, list[Mesh]]:
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"{path} is not valid JSON: {exc}") from exc
 
-    if payload.get("version") != PROJECT_VERSION:
+    if payload.get("version") not in SUPPORTED_VERSIONS:
         raise RuntimeError(
             f"Unsupported project version: {payload.get('version')!r} "
-            f"(expected {PROJECT_VERSION})"
+            f"(expected one of {SUPPORTED_VERSIONS})"
         )
     try:
         slab_data = payload["slab"]

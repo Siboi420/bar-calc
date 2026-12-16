@@ -24,8 +24,10 @@ from model import BarType, Mesh, Slab, default_bar_library
 from units import m_to_mm, mm_to_m
 
 LIBRARY_COLUMNS = ["Name", "Diameter (mm)", "Unit mass kg/m (blank = auto)", "Colour"]
-MESH_COLUMNS = ["Direction", "Bar", "Spacing (mm)", "Cover (mm)", "Side",
-                "Layer", "Hook (deg)", "Extend (mm)", "Laps"]
+MESH_COLUMNS = ["Direction", "Bar", "Mode", "Spacing (mm) / No. bars", "Cover (mm)",
+                "Side", "Layer", "Hook (deg)", "Extend (mm)", "Laps"]
+MODE_SPACING = "Spacing"
+MODE_COUNT = "No. bars"
 
 
 def _opt_float(text: str) -> float | None:
@@ -163,17 +165,19 @@ class ReinforcementPanel(QWidget):
             if bar_index is None or bar_index >= len(self._library):
                 raise ValueError(f"Row {row + 1}: no valid bar selected.")
             direction = (_cell_combo_text(self._mesh_table, row, 0) or "X").strip().upper()
-            spacing_mm = float(_cell_text(self._mesh_table, row, 2))
-            cover_mm = _opt_float(_cell_text(self._mesh_table, row, 3))
-            side = (_cell_combo_text(self._mesh_table, row, 4) or "bottom").strip().lower()
-            layer = int(float(_cell_text(self._mesh_table, row, 5) or "0"))
-            hook = _opt_float(_cell_text(self._mesh_table, row, 6))
-            extend_mm = float(_cell_text(self._mesh_table, row, 7) or "0")
-            laps = int(float(_cell_text(self._mesh_table, row, 8) or "0"))
+            mode = _cell_combo_text(self._mesh_table, row, 2)
+            value_mm = float(_cell_text(self._mesh_table, row, 3))
+            cover_mm = _opt_float(_cell_text(self._mesh_table, row, 4))
+            side = (_cell_combo_text(self._mesh_table, row, 5) or "bottom").strip().lower()
+            layer = int(float(_cell_text(self._mesh_table, row, 6) or "0"))
+            hook = _opt_float(_cell_text(self._mesh_table, row, 7))
+            extend_mm = float(_cell_text(self._mesh_table, row, 8) or "0")
+            laps = int(float(_cell_text(self._mesh_table, row, 9) or "0"))
             meshes.append(Mesh(
                 direction=direction,
                 bar_type=self._library[bar_index],
-                spacing_m=mm_to_m(spacing_mm),
+                spacing_m=mm_to_m(value_mm),
+                n_bars=None if mode != MODE_COUNT else round(value_mm),
                 cover_m=None if cover_mm is None else mm_to_m(cover_mm),
                 layer_side=side,
                 layer_index=layer,
@@ -245,20 +249,26 @@ class ReinforcementPanel(QWidget):
         combo.setCurrentIndex(match if match is not None else 0)
         combo.currentIndexChanged.connect(lambda _: self.preview())
         self._mesh_table.setCellWidget(row, 1, combo)
-        self._mesh_table.setItem(row, 2, QTableWidgetItem(f"{m_to_mm(mesh.spacing_m):g}"))
+        mode_combo = QComboBox()
+        mode_combo.addItems((MODE_SPACING, MODE_COUNT))
+        mode_combo.setCurrentIndex(1 if mesh.n_bars else 0)
+        mode_combo.currentIndexChanged.connect(lambda _: self.preview())
+        self._mesh_table.setCellWidget(row, 2, mode_combo)
+        value_text = str(mesh.n_bars) if mesh.n_bars else f"{m_to_mm(mesh.spacing_m):g}"
+        self._mesh_table.setItem(row, 3, QTableWidgetItem(value_text))
         cover = "" if mesh.cover_m is None else f"{m_to_mm(mesh.cover_m):g}"
-        self._mesh_table.setItem(row, 3, QTableWidgetItem(cover))
+        self._mesh_table.setItem(row, 4, QTableWidgetItem(cover))
         side_combo = QComboBox()
         side_combo.addItems(("bottom", "top"))
         idx = side_combo.findText(mesh.layer_side)
         side_combo.setCurrentIndex(max(idx, 0))
         side_combo.currentIndexChanged.connect(lambda _: self.preview())
-        self._mesh_table.setCellWidget(row, 4, side_combo)
-        self._mesh_table.setItem(row, 5, QTableWidgetItem(str(mesh.layer_index)))
+        self._mesh_table.setCellWidget(row, 5, side_combo)
+        self._mesh_table.setItem(row, 6, QTableWidgetItem(str(mesh.layer_index)))
         hook = "" if mesh.hook_angle_deg is None else str(mesh.hook_angle_deg)
-        self._mesh_table.setItem(row, 6, QTableWidgetItem(hook))
-        self._mesh_table.setItem(row, 7, QTableWidgetItem(f"{m_to_mm(mesh.extend_into_support_m):g}"))
-        self._mesh_table.setItem(row, 8, QTableWidgetItem(str(mesh.lap)))
+        self._mesh_table.setItem(row, 7, QTableWidgetItem(hook))
+        self._mesh_table.setItem(row, 8, QTableWidgetItem(f"{m_to_mm(mesh.extend_into_support_m):g}"))
+        self._mesh_table.setItem(row, 9, QTableWidgetItem(str(mesh.lap)))
         self._updating = False
         self.preview()
 
@@ -299,9 +309,12 @@ class ReinforcementPanel(QWidget):
         lines = []
         for sub in result.subtotals:
             mesh = meshes[sub.mesh_index]
+            spacing_note = ""
+            if mesh.n_bars:
+                spacing_note = f", derived spacing {m_to_mm(sub.effective_spacing_m):g} mm"
             lines.append(
                 f"Mesh {sub.mesh_index + 1} ({mesh.direction}, {mesh.bar_type.name}, "
-                f"{mesh.layer_side}/{mesh.layer_index}): {sub.bar_count} bars, "
+                f"{mesh.layer_side}/{mesh.layer_index}{spacing_note}): {sub.bar_count} bars, "
                 f"{sub.total_weight_kg:.1f} kg"
             )
         lines.append(f"Total: {result.grand_total_length_m:.2f} m, "

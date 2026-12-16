@@ -50,7 +50,8 @@ class Mesh:
 
     direction: str                      # "X" = horizontal bars, "Y" = vertical
     bar_type: BarType
-    spacing_m: float                    # centre-to-centre spacing (SI)
+    spacing_m: float                    # centre-to-centre spacing (SI); ignored when n_bars is set
+    n_bars: int | None = None           # row/column count; wins over spacing_m when set
     cover_m: float | None = None        # override slab cover for this mesh
     layer_side: str = "bottom"          # "bottom" or "top"
     layer_index: int = 0                # 0 = nearest the face of layer_side
@@ -65,6 +66,8 @@ class Mesh:
             raise ValueError(f"Mesh.layer_side must be 'bottom' or 'top', got {self.layer_side!r}")
         if self.hook_angle_deg is not None and self.hook_angle_deg not in (90, 135, 180):
             raise ValueError(f"hook_angle_deg must be 90/135/180 or None, got {self.hook_angle_deg!r}")
+        if self.n_bars is not None and self.n_bars < 1:
+            raise ValueError(f"n_bars must be >= 1 or None, got {self.n_bars!r}")
 
 
 @dataclass
@@ -95,6 +98,7 @@ class BarInstance:
     direction: str                  # "X" or "Y"
     bar_type: BarType
     centreline_m: tuple[tuple[float, float], ...]  # polyline of plan coordinates
+    polyline_m: tuple[tuple[float, float, float], ...]  # 3D drawing polyline incl. extensions/hooks
     z_m: float                      # centreline height above slab bottom
     plan_length_m: float            # clipped length + extensions (metres)
     cutting_length_m: float         # final cut length incl. hooks/laps (metres)
@@ -120,6 +124,7 @@ class MeshSubtotal:
     bar_count: int
     total_length_m: float
     total_weight_kg: float
+    effective_spacing_m: float = 0.0  # spacing actually used (derived span/n_bars in count mode)
 
 
 @dataclass(frozen=True)

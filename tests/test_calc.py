@@ -4,6 +4,7 @@ Run from the project root with:  .venv/bin/python -m pytest
 """
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 import pytest
@@ -150,3 +151,84 @@ def test_hooks_extensions_laps_and_schedule_rounding() -> None:
     result180 = calculate_bars(slab, [mesh180])
     per_bar = 3.950 + 2 * (0.065 - 1.5 * 0.008)
     assert abs(result180.grand_total_length_m - per_bar * 30) < 1e-3
+
+
+def test_count_mode_positions_and_effective_spacing() -> None:
+    """n_bars wins over spacing_m: 6x4 slab, X bars, 25 rows across the
+    3.95 m inner Y extent -> derived spacing 158 mm, equal edge gaps."""
+    slab, meshes = _case1_inputs()
+    mesh = Mesh(direction="X", bar_type=meshes[0].bar_type,
+                spacing_m=0.150, n_bars=25)
+    result = calculate_bars(slab, [mesh])
+
+    x_instances = [i for i in result.instances if i.direction == "X"]
+    assert len(x_instances) == 25
+    for inst in x_instances:
+        assert abs(inst.plan_length_m - 5.950) < 1e-3
+
+    sub = result.subtotals[0]
+    assert sub.bar_count == 25
+    assert abs(sub.effective_spacing_m - 3.950 / 25) < 1e-12
+
+    # Rows centred: both edge gaps equal the derived spacing / 2, and the
+    # spacing between consecutive rows is the derived one.
+    ys = sorted(inst.centreline_m[0][1] for inst in x_instances)
+    gap = ys[0] - 0.025
+    assert abs(gap - 3.950 / 50) < 1e-9
+    assert abs((4.0 - 0.025) - ys[-1] - gap) < 1e-9
+    for a, b in itertools.pairwise(ys):
+        assert abs(b - a - 3.950 / 25) < 1e-9
+
+
+def test_n_bars_must_be_positive() -> None:
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    with pytest.raises(ValueError, match="n_bars"):
+        Mesh(direction="X", bar_type=d10, spacing_m=0.150, n_bars=0)
+
+
+def test_hook_polyline_90_deg_bottom() -> None:
+    """90° hook on a bottom mesh: the drawing polyline is hook leg -> A -> B
+    -> hook leg, with vertical legs of 12 db pointing +z."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
+                cover_bottom_m=0.025, cover_top_m=0.025)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    db = 0.010
+    mesh = Mesh(direction="X", bar_type=d10, spacing_m=0.150, hook_angle_deg=90)
+    result = calculate_bars(slab, [mesh])
+
+    for inst in result.instances:
+        poly = inst.polyline_m
+        assert len(poly) == 4
+        (hax, hay, haz), (ax, ay, az), (bx, by, bz), (hbx, hby, hbz) = poly
+        # Legs vertical (cos 90° = 0) and +z on a bottom mesh, length 12 db.
+        assert abs(hax - ax) < 1e-12 and abs(hay - ay) < 1e-12
+        assert abs(hbx - bx) < 1e-12 and abs(hby - by) < 1e-12
+        assert abs(haz - az - 12 * db) < 1e-9
+        assert abs(hbz - bz - 12 * db) < 1e-9
+        # Bar ends stay at the true layer height.
+        assert abs(az - inst.z_m) < 1e-12 and abs(bz - inst.z_m) < 1e-12
+
+
+def test_hook_polyline_180_deg_offset() -> None:
+    """180° hooks: return legs fold back over the bar (leg = max(4db,
+    65 mm)), offset by 1 db in z — +z for bottom meshes, -z for top."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
+                cover_bottom_m=0.025, cover_top_m=0.025)
+    d8 = BarType(name="D8", diameter_mm=8.0)
+    db = 0.008
+    leg = max(4 * db, 0.065)
+    for side, s_z in (("bottom", 1.0), ("top", -1.0)):
+        mesh = Mesh(direction="X", bar_type=d8, spacing_m=0.200,
+                    hook_angle_deg=180, layer_side=side)
+        result = calculate_bars(slab, [mesh])
+        for inst in result.instances:
+            poly = inst.polyline_m
+            assert len(poly) == 4
+            (ax, _), (bx, _) = inst.centreline_m
+            hook_a, _, _, hook_b = poly
+            # Return legs fold back over the bar: +leg at end A (outward -X),
+            # -leg at end B, both offset s_z * db in z.
+            assert abs(hook_a[0] - (ax + leg)) < 1e-9
+            assert abs(hook_b[0] - (bx - leg)) < 1e-9
+            assert abs(hook_a[2] - (inst.z_m + s_z * db)) < 1e-9
+            assert abs(hook_b[2] - (inst.z_m + s_z * db)) < 1e-9

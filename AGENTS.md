@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 38 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 47 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -26,13 +26,13 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 |------|------|
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
-| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks) |
+| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines) |
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params |
-| reinf_view.py | Reinforcement tab: bar library + mesh table |
+| reinf_view.py | Reinforcement tab: bar library + mesh table (Spacing / No. bars modes) |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
-| view_3d.py | 3D tab: pyvista scene in Qt |
+| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
-| project_io.py | JSON save/load (SI units, PROJECT_VERSION = 1) |
+| project_io.py | JSON save/load (SI units, PROJECT_VERSION = 2; v1 files load as n_bars=None) |
 | export.py | CSV/XLSX writers (openpyxl) |
 | main_window.py | QMainWindow tabs + File menu |
 | cli.py | CLI entry + `case1_inputs()` shared with tests |
@@ -47,6 +47,26 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - Flat layout: modules import each other by bare name (conftest.py puts the
   root on sys.path). No package structure, no setup.py.
 - `shortcut:` comments mark deliberate deferrals (see view_3d.py) — keep the form.
+
+## Reinforcement / mesh specifics
+
+- Mesh rows support two placement modes via the Mode combo: "Spacing" (n =
+  floor((L_db)/spacing)+1, centred) and "No. bars" (`Mesh.n_bars`, exactly n
+  rows, derived spacing = span/n, wins over `spacing_m`). The value column is
+  shared; in count mode its text is parsed as the bar count. `Mesh.n_bars`
+  must be None or >= 1.
+- `MeshSubtotal.effective_spacing_m` reports the spacing actually used (the
+  derived span/n in count mode); the reinf preview appends it for count-mode
+  meshes.
+- Every `BarInstance` carries `polyline_m`: the 3D drawing polyline (hook leg
+  → extension end A → extension end B → hook leg; legs bend into the slab,
+  +z bottom / −z top; 180° return legs fold back over the bar offset by 1 db).
+  Cutting/plan lengths are unaffected. `view_3d.build_bar_lines` emits each
+  polyline as consecutive two-point cells — the per-cell point duplication is
+  what keeps `truncate_for_cut`'s pairing exact; don't "share" points across
+  cells.
+- Project files: PROJECT_VERSION = 2 adds `n_bars`; v1 files (no key) load
+  with `n_bars=None`. Both versions are accepted by `load_project`.
 
 ## Geometry canvas specifics
 

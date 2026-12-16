@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ def _sample_project() -> tuple[Slab, list[Mesh]]:
     meshes = [
         Mesh(direction="X", bar_type=d10, spacing_m=0.150),
         Mesh(direction="Y", bar_type=BarType(name="D8", diameter_mm=8.0),
-             spacing_m=0.200, layer_side="top", hook_angle_deg=135, lap=2),
+             spacing_m=0.200, layer_side="top", hook_angle_deg=135, lap=2, n_bars=30),
     ]
     return slab, meshes
 
@@ -42,6 +43,27 @@ def test_round_trip_preserves_every_field(tmp_path: Path) -> None:
         assert restored.layer_side == original.layer_side
         assert restored.hook_angle_deg == original.hook_angle_deg
         assert restored.lap == original.lap
+        assert restored.n_bars == original.n_bars
+
+
+def test_v1_files_load_with_n_bars_none(tmp_path: Path) -> None:
+    """Version-1 files (no n_bars key) still load; meshes get n_bars=None."""
+    payload = {
+        "version": 1,
+        "slab": {"points_m": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]],
+                 "thickness_m": 0.15,
+                 "cover_bottom_m": 0.025, "cover_top_m": 0.025},
+        "meshes": [{"direction": "X", "spacing_m": 0.15, "cover_m": None,
+                    "layer_side": "bottom", "layer_index": 0, "hook_angle_deg": None,
+                    "extend_into_support_m": 0.0, "lap": 0,
+                    "bar_type": {"name": "D10", "diameter_mm": 10.0,
+                                 "unit_mass_kg_per_m": None, "colour": "#1f77b4"}}],
+    }
+    path = tmp_path / "v1.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    _slab, meshes = load_project(str(path))
+    assert len(meshes) == 1
+    assert meshes[0].n_bars is None
 
 
 def test_missing_file_raises_runtime_error(tmp_path: Path) -> None:

@@ -4,8 +4,8 @@ Pipeline per mesh:
   1. Offset the slab polygon inward by the mesh cover (shapely buffer(-cover),
      mitred joins so rectangular slabs stay rectangular).
   2. Place centrelines across the offset polygon's extent perpendicular to the
-     bar direction: n = floor((L_inner - db)/spacing) + 1, rows centred so both
-     edge gaps are equal.
+     bar direction: either n = floor((L_inner - db)/spacing) + 1 with equal edge
+     gaps, or (count mode) exactly n_bars rows with derived spacing span/n_bars.
   3. Clip each centreline against the offset polygon; EVERY resulting segment
      is one bar (never a bounding box, short stubs are kept — an L-shaped slab
      yields multiple distinct lengths per direction).
@@ -14,6 +14,9 @@ Pipeline per mesh:
      lap_coefficient * db per lap.
   5. weight = cutting_length * unit_mass (unrounded); schedule rounds cutting
      lengths UP to 10 mm for fabrication but weights keep unrounded values.
+
+Each instance also carries a 3D drawing polyline (extensions and hook legs
+included) used by the 3D viewer; cutting/plan lengths are unaffected.
 """
 from __future__ import annotations
 
@@ -65,16 +68,23 @@ def _offset_polygon(slab: Slab, mesh: Mesh) -> Polygon:
     return offset
 
 
-def _bar_positions(axis_min_m: float, axis_max_m: float, db_m: float, spacing_m: float) -> list[float]:
+def _bar_positions(axis_min_m: float, axis_max_m: float, db_m: float,
+                   spacing_m: float, n_bars: int | None = None) -> list[float]:
     """Centre positions of mesh rows across one axis of the offset polygon.
 
-    Count per spec: n = floor((L_inner - db)/spacing) + 1; rows are centred so
+    Spacing mode: n = floor((L_inner - db)/spacing) + 1; rows are centred so
     the gap from the boundary to the first/last bar face is equal on both sides.
+    Count mode (n_bars given, wins over spacing_m): exactly n_bars rows, derived
+    spacing span/n_bars, also centred (edge gap = spacing/2).
     """
     span_m = axis_max_m - axis_min_m
-    n = math.floor((span_m - db_m) / spacing_m) + 1
-    if n <= 0:
-        return []
+    if n_bars is not None:
+        spacing_m = span_m / n_bars
+        n = n_bars
+    else:
+        n = math.floor((span_m - db_m) / spacing_m) + 1
+        if n <= 0:
+            return []
     edge_gap_m = (span_m - (n - 1) * spacing_m) / 2.0
     return [axis_min_m + edge_gap_m + i * spacing_m for i in range(n)]
 
@@ -104,12 +114,55 @@ def _clip_segments(poly: Polygon, start_m: Point, end_m: Point) -> list[tuple[Po
     return segments
 
 
+def _hook_extension_m(db_m: float, angle_deg: int) -> float:
+    """Effective straight hook extension; 180° hooks have a 65 mm floor."""
+    extension = HOOK_EXTENSION_FACTOR_DB[angle_deg] * db_m
+    return max(extension, HOOK_MIN_EXTENSION_M) if angle_deg == 180 else extension
+
+
+def _hook_endpoint_m(ex: float, ey: float, out_x: float, out_y: float,
+                     z_m: float, angle_deg: int, db_m: float, s_z: float) -> tuple[float, float, float]:
+    """End point of a hook leg bent at angle_deg from the bar end (ex, ey).
+
+    The leg direction is cos(θ)·outward + sin(θ)·ŝ (hooks bend into the slab:
+    ŝ = +z for bottom meshes, −z for top). 180° return legs are offset by 1 db
+    along ŝ so they stay visible next to the bar axis.
+    """
+    leg = _hook_extension_m(db_m, angle_deg)
+    if angle_deg == 180:
+        z_m += s_z * db_m
+    angle = math.radians(angle_deg)
+    return (ex + leg * math.cos(angle) * out_x,
+            ey + leg * math.cos(angle) * out_y,
+            z_m + leg * math.sin(angle) * s_z)
+
+
+def _bar_polyline_m(seg_start: Point, seg_end: Point, z_m: float,
+                    mesh: Mesh, db_m: float) -> tuple[tuple[float, float, float], ...]:
+    """3D drawing polyline for one bar: hook leg -> extension end A ->
+    extension end B -> hook leg. Extension/hook points are omitted when those
+    inputs are 0/None; cutting and plan lengths are unaffected."""
+    dx, dy = seg_end[0] - seg_start[0], seg_end[1] - seg_start[1]
+    length = math.hypot(dx, dy)
+    ux, uy = dx / length, dy / length
+    s_z = 1.0 if mesh.layer_side == "bottom" else -1.0
+    ext = mesh.extend_into_support_m
+    a_x, a_y = seg_start[0] - ux * ext, seg_start[1] - uy * ext
+    b_x, b_y = seg_end[0] + ux * ext, seg_end[1] + uy * ext
+    if mesh.hook_angle_deg is None:
+        return ((a_x, a_y, z_m), (b_x, b_y, z_m))
+    return (
+        _hook_endpoint_m(a_x, a_y, -ux, -uy, z_m, mesh.hook_angle_deg, db_m, s_z),
+        (a_x, a_y, z_m),
+        (b_x, b_y, z_m),
+        _hook_endpoint_m(b_x, b_y, ux, uy, z_m, mesh.hook_angle_deg, db_m, s_z),
+    )
+
+
 def _cutting_length_m(clipped_len_m: float, mesh: Mesh, db_m: float, lap_coefficient_db: float) -> float:
     length = clipped_len_m + 2.0 * mesh.extend_into_support_m
     if mesh.hook_angle_deg is not None:
-        extension = HOOK_EXTENSION_FACTOR_DB[mesh.hook_angle_deg] * db_m
-        if mesh.hook_angle_deg == 180:
-            extension = max(extension, HOOK_MIN_EXTENSION_M)
+        extension = _hook_extension_m(db_m, mesh.hook_angle_deg)
         deduction = BEND_DEDUCTION_FACTOR_DB[mesh.hook_angle_deg] * db_m
         length += 2.0 * (extension - deduction)  # hooks at both ends of the bar
     length += mesh.lap * lap_coefficient_db * db_m
@@ -142,16 +195,16 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
         offset = _offset_polygon(slab, mesh)
         db_m = mm_to_m(mesh.bar_type.diameter_mm)
         minx, miny, maxx, maxy = offset.bounds
-
-        centrelines: list[tuple[Point, Point]] = []  # one entry per row/column axis
         if mesh.direction == "X":
             # Horizontal bars: rows spaced across the Y extent of the offset region.
-            for y in _bar_positions(miny, maxy, db_m, mesh.spacing_m):
-                centrelines.append(((minx, y), (maxx, y)))
+            positions = _bar_positions(miny, maxy, db_m, mesh.spacing_m, mesh.n_bars)
+            centrelines = [((minx, y), (maxx, y)) for y in positions]
         else:
             # Vertical bars: columns spaced across the X extent.
-            for x in _bar_positions(minx, maxx, db_m, mesh.spacing_m):
-                centrelines.append(((x, miny), (x, maxy)))
+            positions = _bar_positions(minx, maxx, db_m, mesh.spacing_m, mesh.n_bars)
+            centrelines = [((x, miny), (x, maxy)) for x in positions]
+        span_m = (maxy - miny) if mesh.direction == "X" else (maxx - minx)
+        effective_spacing_m = span_m / mesh.n_bars if mesh.n_bars else mesh.spacing_m
 
         z_m = _bar_z_m(slab, mesh, db_m)
         mesh_length_m = 0.0
@@ -172,6 +225,7 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
                     direction=mesh.direction,
                     bar_type=mesh.bar_type,
                     centreline_m=(seg_start, seg_end),
+                    polyline_m=_bar_polyline_m(seg_start, seg_end, z_m, mesh, db_m),
                     z_m=z_m,
                     plan_length_m=plan_len_m,
                     cutting_length_m=cut_len_m,
@@ -181,7 +235,8 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
                 mesh_weight_kg += weight_kg
                 mesh_bar_count += 1
 
-        subtotals.append(MeshSubtotal(mesh_index, mesh_bar_count, mesh_length_m, mesh_weight_kg))
+        subtotals.append(MeshSubtotal(mesh_index, mesh_bar_count, mesh_length_m,
+                                      mesh_weight_kg, effective_spacing_m))
 
     # --- Schedule: group identical bars (type + cutting length rounded up to 10 mm)
     groups: dict[tuple[str, float], list[BarInstance]] = {}
