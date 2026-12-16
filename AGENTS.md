@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 36 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 38 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -70,9 +70,15 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   codes, not text.
 - Middle-button drag pans the view (scrollbar values driven from a press-time
   anchor — the same mechanism as Qt's `ScrollHandDrag`, which is left-button
-  only). No-op when the scene fits the viewport or the drag runs into the
-  scroll clamp (the view starts at the scrollbars' minimum, i.e. the content's
-  left/top edge). Pan never touches `_drag_index`/`_cursor` or emits `changed`.
+  only). The `sceneRect` is a fixed, deliberately oversized rect (`SCENE_RECT_M`)
+  so the scroll range is never zero — pan works at any zoom, even when the
+  drawing fits the viewport (the old small workspace rect made pan a silent
+  no-op in exactly that state). Pan never touches `_drag_index`/`_cursor` or
+  emits `changed`.
+- `fit_view` targets the drawn footprint (+ 2 m margin), not the fixed sceneRect.
+  The view re-centres on the content on resize until the user pans/zooms/fits
+  (`_view_touched`), so the initial framing survives the layout resizing the
+  canvas after construction.
 - The vertex table (bottom-left of the tab) mirrors `canvas.points_m` as
   #/X/Y (mm), read-only, refreshed on every `changed` signal — appends, undo,
   deletes and imports all stay in sync for free.
