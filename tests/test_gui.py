@@ -119,11 +119,29 @@ def _eff_scale(canvas: GeometryCanvas) -> float:
     return (b.x() - a.x()) / 100.0
 
 
-def _wheel_event(angle_y: int) -> QWheelEvent:
-    pos = QPointF(300.0, 200.0)
+def _wheel_event(angle_y: int, pos: QPointF | None = None) -> QWheelEvent:
+    if pos is None:
+        pos = QPointF(300.0, 200.0)
     return QWheelEvent(pos, pos, QPoint(0, 0), QPoint(0, angle_y),
                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
                        Qt.ScrollPhase.NoScrollPhase, False)
+
+
+def test_wheel_zoom_pins_cursor(qapp) -> None:
+    """The scene point under the wheel stays fixed through zoom in/out."""
+    canvas = GeometryCanvas()
+    canvas.resize(640, 480)
+    canvas.set_points([(0, 0), (6, 0), (6, 4), (0, 4)])
+    canvas.fit_view()
+    pos = QPointF(300.0, 200.0)
+    before = canvas.mapToScene(pos.toPoint())
+    for _ in range(5):
+        canvas.wheelEvent(_wheel_event(120, pos))
+        after = canvas.mapToScene(pos.toPoint())
+        # Sub-pixel drift from integer scrollbar rounding, at most.
+        assert abs(after.x() - before.x()) < 0.05
+        assert abs(after.y() - before.y()) < 0.05
+        before = after
 
 
 def test_wheel_zoom_direction(qapp) -> None:

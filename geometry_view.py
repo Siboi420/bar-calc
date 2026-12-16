@@ -452,18 +452,31 @@ class GeometryCanvas(QGraphicsView):
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y()
         if delta:
-            self._zoom_step(ZOOM_STEP if delta > 0 else 1.0 / ZOOM_STEP)
+            self._zoom_step(ZOOM_STEP if delta > 0 else 1.0 / ZOOM_STEP,
+                            event.position())
 
-    def _zoom_step(self, factor: float) -> None:
-        """Scale by ``factor``, clamped to [ZOOM_MIN, ZOOM_MAX]. The
-        AnchorUnderMouse set in __init__ keeps the scene point under the
-        cursor pinned while scrolling."""
+    def _zoom_step(self, factor: float, at: QPointF | None = None) -> None:
+        """Scale by ``factor``, clamped to [ZOOM_MIN, ZOOM_MAX]. When ``at``
+        (a viewport point) is given, the scene point under it stays pinned.
+        Qt's AnchorUnderMouse cannot do this alone: it anchors on
+        lastMouseMoveScenePoint, which our mouseMoveEvent override never
+        feeds to the base class."""
         new_zoom = min(ZOOM_MAX, max(ZOOM_MIN, self._zoom * factor))
         if new_zoom == self._zoom:
             return
         ratio = new_zoom / self._zoom
+        anchor = self.mapToScene(at.toPoint()) if at is not None else None
         self.scale(ratio, ratio)
         self._zoom = new_zoom
+        if at is not None and anchor is not None:
+            # Scrollbar values are device pixels — the same mechanism the
+            # middle-drag pan uses; the oversized sceneRect keeps the
+            # scrollbar range live at every zoom.
+            mapped = self.mapFromScene(anchor)
+            self.horizontalScrollBar().setValue(
+                self.horizontalScrollBar().value() + int(mapped.x() - at.x()))
+            self.verticalScrollBar().setValue(
+                self.verticalScrollBar().value() + int(mapped.y() - at.y()))
         self._view_touched = True
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:

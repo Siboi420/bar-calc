@@ -68,6 +68,11 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   `QKeyEvent(type, key, NoModifier, "*")` and dispatched straight to
   `canvas.keyPressEvent` (offscreen, no focus needed); the canvas reads key
   codes, not text.
+- Wheel zoom pins the scene point under the cursor, done explicitly in
+  `_zoom_step` via scrollbar adjustment — Qt's own AnchorUnderMouse does
+  NOT work here because `mouseMoveEvent` never calls super, so Qt's
+  `lastMouseMoveScenePoint` anchor input is never updated. Don't "simplify"
+  it back to relying on the anchor setting.
 - Middle-button drag pans the view (scrollbar values driven from a press-time
   anchor — the same mechanism as Qt's `ScrollHandDrag`, which is left-button
   only). The `sceneRect` is a fixed, deliberately oversized rect (`SCENE_RECT_M`)
