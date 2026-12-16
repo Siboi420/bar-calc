@@ -490,15 +490,13 @@ def test_unzoomed_repaint_is_fast(qapp) -> None:
 # ------------------------------------------------------- mesh dropdowns
 
 def _mesh_cell_widget(panel: ReinforcementPanel, row: int, col: int):
-    """Cell-widget combo of a mesh row; columns >= 4 live in the collapsed
+    """Cell-widget combo of a mesh row; every column lives in the collapsed
     detail child."""
     item = panel._mesh_table.topLevelItem(row)
     assert item is not None
-    if col >= 4:
-        child = item.child(0)
-        assert child is not None
-        item = child
-    return panel._mesh_table.itemWidget(item, col)
+    child = item.child(0)
+    assert child is not None
+    return panel._mesh_table.itemWidget(child, col)
 
 def test_mesh_direction_side_are_dropdowns(qapp) -> None:
     panel = ReinforcementPanel()
@@ -566,18 +564,17 @@ def test_mesh_second_bend_columns_parse(qapp) -> None:
 # ---------------------------------------------------------- points table
 
 def _cell(table, row: int, col: int) -> str:
-    """Cell text of a QTableWidget, or of a mesh-tree row (columns >= 4 live
-    in the collapsed detail child)."""
+    """Cell text of a QTableWidget, or of a mesh-tree detail child (every
+    mesh column lives in the collapsed detail row)."""
     if hasattr(table, "item"):
         item = table.item(row, col)
         assert item is not None
         return item.text()
     item = table.topLevelItem(row)
     assert item is not None
-    if col >= 4:
-        child = item.child(0)
-        assert child is not None
-        item = child
+    child = item.child(0)
+    assert child is not None
+    item = child
     return item.text(col)
 
 
@@ -637,9 +634,8 @@ def test_two_panel_split_layout(qapp) -> None:
 
 
 def test_mesh_rows_collapsible(qapp) -> None:
-    """Each mesh row keeps its core variables (Direction, Bar, Mode,
-    Spacing/No. bars) visible; the remaining column variables live in a
-    detail child row that is collapsed by default."""
+    """A collapsed mesh row shows only its ID/number; every column variable
+    lives in the detail child row, collapsed by default."""
     panel = ReinforcementPanel()
     slab, meshes = case1_inputs()
     panel.set_slab(slab)
@@ -649,8 +645,9 @@ def test_mesh_rows_collapsible(qapp) -> None:
     for i in range(table.topLevelItemCount()):
         item = table.topLevelItem(i)
         assert item is not None
+        assert item.text(0) == str(i + 1)       # the collapsed row = the mesh ID
         assert not item.isExpanded()            # detail collapsed by default
-        assert item.childCount() == 1           # the detail row
+        assert item.childCount() == 1           # the detail row holds the columns
     # The collapsed detail still parses into the mesh.
     assert panel.meshes[0].layer_side == meshes[0].layer_side
     assert panel.meshes[0].cover_m == meshes[0].cover_m

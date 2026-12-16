@@ -28,7 +28,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | units.py | mm↔m conversion — the ONLY place conversions happen |
 | calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines) |
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
-| reinf_view.py | Reinforcement tab: bar library + collapsible mesh table (QTreeWidget: each mesh row shows the core variables — Direction/Bar/Mode/Spacing; the remaining column variables (Cover, Side, Layer, Hook, Bend 2, Extend, Laps) live in a detail child row, collapsed by default); Spacing / No. bars modes, custom hook + bend 2 lengths |
+| reinf_view.py | Reinforcement tab: bar library + collapsible mesh table (QTreeWidget: a collapsed mesh row shows only its mesh ID/number; every column variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps — lives in a detail child row, collapsed by default); Spacing / No. bars modes, custom hook + bend 2 lengths |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
 | view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |

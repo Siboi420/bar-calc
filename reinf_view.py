@@ -4,10 +4,11 @@ The mesh table is the source of truth; rows are parsed into ``model.Mesh``
 on demand. Bar combos reference library entries by index so library edits
 propagate to every mesh row.
 
-The mesh table is a collapsible tree: one top-level entry per mesh showing
-the core variables (Direction, Bar, Mode, Spacing/No. bars); the remaining
-column variables (Cover, Side, Layer, Hook, Bend 2, Extend, Laps) live in a
-child row that is collapsed by default.
+The mesh table is a collapsible tree: the top-level entry per mesh shows
+only its ID/number; every column variable (Direction, Bar, Mode, Spacing,
+Cover, Side, Layer, Hook, Bend 2, Extend, Laps) lives in a detail child
+row that is collapsed by default. Collapsed rows still carry their values —
+the calculation reads them back from the detail cells.
 """
 from __future__ import annotations
 
@@ -44,40 +45,32 @@ def _opt_float(text: str) -> float | None:
 
 
 def _mesh_item(table: QTreeWidget, row: int) -> QTreeWidgetItem | None:
-    """Top-level (mesh) item at ``row``; None when out of range."""
+    """Top-level (mesh ID) item at ``row``; None when out of range."""
     return table.topLevelItem(row) if 0 <= row < table.topLevelItemCount() else None
 
 
-# Columns 0-3 (Direction, Bar, Mode, Spacing/No. bars) stay on the mesh row;
-# the rest are the collapsed detail variables (child row 0).
-DETAIL_COLUMN = 4
-
-
-def _mesh_cell_item(table: QTreeWidget, row: int, column: int) -> QTreeWidgetItem | None:
-    """Item holding ``column`` of mesh row ``row``: the top-level row for the
-core columns, the collapsed detail child for the rest."""
-    item = _mesh_item(table, row)
-    if item is None:
-        return None
-    if column >= DETAIL_COLUMN:
-        return item.child(0) if item.childCount() else item
-    return item
+def _mesh_detail_item(table: QTreeWidget, row: int) -> QTreeWidgetItem | None:
+    """The collapsed detail child of mesh row ``row`` — it holds every column
+    variable of the row; the top-level item shows only the mesh ID.
+    None when out of range."""
+    parent = _mesh_item(table, row)
+    return parent.child(0) if parent is not None and parent.childCount() else None
 
 
 def _cell_text(table: QTreeWidget, row: int, column: int) -> str:
-    item = _mesh_cell_item(table, row, column)
+    item = _mesh_detail_item(table, row)
     return item.text(column) if item is not None else ""
 
 
 def _mesh_combo(table: QTreeWidget, row: int) -> QComboBox | None:
-    item = _mesh_cell_item(table, row, 1)
+    item = _mesh_detail_item(table, row)
     widget = table.itemWidget(item, 1) if item is not None else None
     return widget if isinstance(widget, QComboBox) else None
 
 
 def _cell_combo_text(table: QTreeWidget, row: int, column: int) -> str:
     """Current text of a cell-widget combo; empty when the cell has no combo."""
-    item = _mesh_cell_item(table, row, column)
+    item = _mesh_detail_item(table, row)
     widget = table.itemWidget(item, column) if item is not None else None
     return widget.currentText() if isinstance(widget, QComboBox) else ""
 
@@ -104,8 +97,8 @@ class ReinforcementPanel(QWidget):
         lib_row.addWidget(remove_bar)
         lib_row.addStretch(1)
 
-        # ---- mesh table (collapsible: core variables per mesh row; the
-        # remaining column variables sit in a detail child row, collapsed
+        # ---- mesh table (collapsible: the mesh row shows only the ID;
+        # every column variable lives in a detail child row, collapsed
         # by default)
         self._mesh_table = QTreeWidget()
         self._mesh_table.setHeaderLabels(MESH_COLUMNS)
@@ -277,14 +270,17 @@ class ReinforcementPanel(QWidget):
 
     def _append_mesh_row(self, mesh: Mesh) -> None:
         self._updating = True
-        parent = QTreeWidgetItem()
+        parent = QTreeWidgetItem([str(self._mesh_table.topLevelItemCount() + 1)])
         self._mesh_table.addTopLevelItem(parent)
+        detail = QTreeWidgetItem()
+        parent.addChild(detail)
+        parent.setExpanded(False)          # collapsed: only the mesh ID shows
         dir_combo = QComboBox()
         dir_combo.addItems(("X", "Y"))
         idx = dir_combo.findText(mesh.direction)
         dir_combo.setCurrentIndex(max(idx, 0))
         dir_combo.currentIndexChanged.connect(lambda _: self.preview())
-        self._mesh_table.setItemWidget(parent, 0, dir_combo)
+        self._mesh_table.setItemWidget(detail, 0, dir_combo)
         combo = QComboBox()
         for index, bar in enumerate(self._library):
             combo.addItem(bar.name, index)
@@ -298,16 +294,14 @@ class ReinforcementPanel(QWidget):
         )
         combo.setCurrentIndex(match if match is not None else 0)
         combo.currentIndexChanged.connect(lambda _: self.preview())
-        self._mesh_table.setItemWidget(parent, 1, combo)
+        self._mesh_table.setItemWidget(detail, 1, combo)
         mode_combo = QComboBox()
         mode_combo.addItems((MODE_SPACING, MODE_COUNT))
         mode_combo.setCurrentIndex(1 if mesh.n_bars else 0)
         mode_combo.currentIndexChanged.connect(lambda _: self.preview())
-        self._mesh_table.setItemWidget(parent, 2, mode_combo)
+        self._mesh_table.setItemWidget(detail, 2, mode_combo)
         value_text = str(mesh.n_bars) if mesh.n_bars else f"{m_to_mm(mesh.spacing_m):g}"
-        parent.setText(3, value_text)
-        detail = QTreeWidgetItem()
-        parent.addChild(detail)
+        detail.setText(3, value_text)
         cover = "" if mesh.cover_m is None else f"{m_to_mm(mesh.cover_m):g}"
         detail.setText(4, cover)
         side_combo = QComboBox()
