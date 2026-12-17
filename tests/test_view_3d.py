@@ -274,15 +274,13 @@ def test_scene3d_rendering_setup(qapp) -> None:
     assert scene._edge_actor is None
 
 
-def test_scene3d_opacity_slider_drives_slab_prop(qapp) -> None:
-    """The slab opacity slider drives the slab actor's VTK opacity."""
+def test_scene3d_slab_renders_opaque(qapp) -> None:
+    """The slab is fully opaque; the opacity slider was removed."""
     slab, meshes = case1_inputs()
     result = calculate_bars(slab, meshes)
     scene = Scene3D()
     scene.set_scene(slab, meshes, result)
     assert scene._slab_actor is not None
-    scene._opacity_slider.setValue(80)
-    assert abs(scene._slab_actor.prop.opacity - 0.8) < 1e-9
-    scene._opacity_slider.setValue(25)
-    assert abs(scene._slab_actor.prop.opacity - 0.25) < 1e-9
+    assert abs(scene._slab_actor.prop.opacity - 1.0) < 1e-9
+    assert not hasattr(scene, "_opacity_slider")
     scene.clear_scene()

@@ -1,14 +1,14 @@
 """3D tab: pyvista scene embedded in the Qt window.
 
-Slab is drawn as a translucent prism (earcut-triangulated caps + side walls)
+Slab is drawn as an opaque prism (earcut-triangulated caps + side walls)
 with green feature edges; bars are tubes at true diameter coloured per mesh
 (Mesh.colour, falling back to the bar type colour). The look matches the 2D
 CAD canvas: pitch-black background, green feature edges, one directional
 "sun" light plus a weak headlight fill (no shadow pass, no ground plane —
-the translucent slab can neither cast nor receive visible shadows).
+an opaque slab needs neither casting nor receiving visible shadows).
 Controls: per-mesh show/hide checkboxes with legend, X/Y cut plane (verified
 clip semantics: pyvista's default invert keeps the side opposite the normal),
-slab opacity, a stationary XYZ orientation-axes reference, and a reset-view
+a stationary XYZ orientation-axes reference, and a reset-view
 button. Geometry builds synchronously with a status label for large scenes
 (shortcut: scenes stay under a few thousand bars; upgrade to a QThreadPool
 worker if a slab ever needs more).
@@ -188,12 +188,6 @@ class Scene3D(QWidget):
         self._cut_slider.setValue(100)
         self._cut_slider.valueChanged.connect(self._apply_cut)
 
-        self._opacity_slider = QSlider(Qt.Orientation.Horizontal, self)
-        self._opacity_slider.setMinimum(0)
-        self._opacity_slider.setMaximum(100)
-        self._opacity_slider.setValue(50)
-        self._opacity_slider.valueChanged.connect(self._apply_opacity)
-
         reset_button = QPushButton("Reset view", self)
         reset_button.clicked.connect(self._reset_camera)
 
@@ -206,8 +200,6 @@ class Scene3D(QWidget):
         controls.addWidget(QLabel("Cut plane:", self))
         controls.addWidget(self._cut_axis)
         controls.addWidget(self._cut_slider)
-        controls.addWidget(QLabel("Slab opacity %:", self))
-        controls.addWidget(self._opacity_slider)
         controls.addWidget(reset_button)
         controls.addWidget(QLabel("Legend:", self))
         controls.addWidget(self._legend)
@@ -258,11 +250,8 @@ class Scene3D(QWidget):
         self._status.setText(f"Building {n_bars} bars…" if n_bars > 500 else "")
 
         self._slab_full = build_slab_mesh(slab)
-        self._slab_actor = self.interactor.add_mesh(
-            self._slab_full, color="lightgray",
-            opacity=self._opacity_slider.value() / 100.0,
-        )
-        # Green edge overlay; it stays opaque at any slab opacity.
+        self._slab_actor = self.interactor.add_mesh(self._slab_full, color="lightgray")
+        # Green edge overlay — the CAD look; the slab itself is opaque.
         self._edge_actor = self.interactor.add_mesh(
             _feature_edges(self._slab_full), color=EDGE_COLOR, line_width=2.0)
 
@@ -371,10 +360,6 @@ class Scene3D(QWidget):
         mesh = cast(pv.PolyData, lines.tube(radius=source.radius_m, n_sides=8)) if lines.n_cells \
             else pv.PolyData()
         source.actor.mapper.SetInputData(mesh)
-
-    def _apply_opacity(self, value: int) -> None:
-        if self._slab_actor is not None:
-            self._slab_actor.prop.opacity = value / 100.0
 
     def _reset_camera(self) -> None:
         """Restore the default isometric view, refitted to the scene."""
