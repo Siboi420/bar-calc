@@ -2,8 +2,13 @@
 with a File menu."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
+
+# WSLg's Wayland backend drops EGL surfaces (eglSwapBuffers 0x3003/0x3000
+# spam); XWayland is stable. setdefault: an explicit QT_QPA_PLATFORM wins.
+os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (

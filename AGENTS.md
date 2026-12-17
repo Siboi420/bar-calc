@@ -8,7 +8,9 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 
 - Python env: `.venv/bin/python` (3.12). Never system python.
 - CLI (Case-1 acceptance take-off): `.venv/bin/python cli.py`
-- GUI: `.venv/bin/python main_window.py`
+- GUI: `.venv/bin/python main_window.py` (main_window.py defaults
+  `QT_QPA_PLATFORM=xcb` — WSLg's Wayland backend spams
+  `eglSwapBuffers failed with 0x3003`; an explicit env value still wins)
 - IFC import sample: `samples/slab.ifc` (used by tests/test_calc.py)
 
 ## How to verify
