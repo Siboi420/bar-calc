@@ -195,6 +195,12 @@ class Scene3D(QWidget):
 
     def set_scene(self, slab: Slab, meshes: list[Mesh], result: CalculationResult) -> None:
         """Rebuild the whole 3D scene from a calculation result."""
+        # Keep the user's viewpoint across rebuilds: only the first build
+        # frames the scene; later edits restore the camera grabbed here.
+        camera = ((tuple(self.interactor.camera.position),
+                   tuple(self.interactor.camera.focal_point),
+                   tuple(self.interactor.camera.up))
+                  if self._slab_full is not None else None)
         self.interactor.clear()
         # Stationary XYZ orientation reference in the viewport corner
         # (getattr indirection as in _reset_camera: untyped C-extension base).
@@ -247,7 +253,10 @@ class Scene3D(QWidget):
 
         self._apply_cut()
         self._status.clear()
-        self._reset_camera()
+        if camera is None:
+            self._reset_camera()
+        else:
+            self.interactor.camera_position = camera
 
     def clear_scene(self) -> None:
         self.interactor.clear()

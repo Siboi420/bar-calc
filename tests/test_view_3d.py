@@ -142,3 +142,22 @@ def test_scene3d_reset_view_restores_iso(qapp):
     direction = direction / np.linalg.norm(direction)
     assert np.allclose(np.abs(direction), np.full(3, 3.0 ** -0.5), atol=1e-6)
     assert np.allclose(cam.up, (0.0, 0.0, 1.0), atol=1e-6)
+
+
+def test_scene3d_rebuild_keeps_camera(qapp):
+    """An edit-triggered scene rebuild keeps the user's camera view;
+    only the first build resets to the default isometric framing."""
+    slab, meshes = case1_inputs()
+    result = calculate_bars(slab, meshes)
+    scene = Scene3D()
+    scene.set_scene(slab, meshes, result)
+    interactor = scene.interactor
+    interactor.camera_position = "xy"  # simulate a user-rotated view
+    before = (np.array(interactor.camera.position),
+              np.array(interactor.camera.focal_point),
+              np.array(interactor.camera.up))
+    scene.set_scene(slab, meshes, calculate_bars(slab, meshes))  # edit rebuild
+    cam = interactor.camera
+    assert np.allclose(np.array(cam.position), before[0], atol=1e-6)
+    assert np.allclose(np.array(cam.focal_point), before[1], atol=1e-6)
+    assert np.allclose(np.array(cam.up), before[2], atol=1e-6)

@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 61 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 62 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -94,7 +94,10 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - 3D orientation reference: `set_scene` adds a stationary (non-interactive)
   XYZ widget in the viewport corner via `interactor.add_axes(interactive=False)`
   after `interactor.clear()`; add_axes self-replaces a stale widget, so it is
-  safe on every rebuild. "Reset view" (`_reset_camera`) sets
+  safe on every rebuild. Scene rebuilds keep the user's camera: `set_scene`
+  grabs position/focal/up while `_slab_full` is set and restores them after
+  the rebuild — only the first build (or after `clear_scene`) resets to iso.
+  "Reset view" (`_reset_camera`) sets
   `camera_position = "iso"` before `reset_camera()` — it restores the default
   isometric orientation, not just a re-fit of the current one.
 - QtInteractor has no public `axes_widget` attribute (pyvista stores the widget
