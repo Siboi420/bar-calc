@@ -1,14 +1,17 @@
 """3D tab: pyvista scene embedded in the Qt window.
 
-Slab is drawn as a translucent prism (earcut-triangulated caps + side walls);
-bars are tubes at true diameter coloured per mesh (Mesh.colour, falling
-back to the bar type colour). Controls: per-mesh
-show/hide checkboxes with legend, X/Y cut plane (verified clip semantics:
-pyvista's default invert keeps the side opposite the normal), slab opacity,
-a stationary XYZ orientation-axes reference, and a reset-view button.
-Geometry builds synchronously with a status label for large
-scenes (shortcut: scenes stay under a few thousand bars; upgrade to a
-QThreadPool worker if a slab ever needs more).
+Slab is drawn as a translucent prism (earcut-triangulated caps + side walls)
+with green feature edges; bars are tubes at true diameter coloured per mesh
+(Mesh.colour, falling back to the bar type colour). The look matches the 2D
+CAD canvas: pitch-black background, one directional "sun" light casting
+shadows onto an opaque dark ground plane under the slab (the translucent slab
+can neither cast nor receive visible shadows), plus a weak headlight fill.
+Controls: per-mesh show/hide checkboxes with legend, X/Y cut plane (verified
+clip semantics: pyvista's default invert keeps the side opposite the normal),
+slab opacity, a stationary XYZ orientation-axes reference, and a reset-view
+button. Geometry builds synchronously with a status label for large scenes
+(shortcut: scenes stay under a few thousand bars; upgrade to a QThreadPool
+worker if a slab ever needs more).
 """
 from __future__ import annotations
 
@@ -37,6 +40,22 @@ from pyvistaqt import QtInteractor
 from calc import inset_polygon
 from model import BarInstance, CalculationResult, Mesh, Slab
 from units import mm_to_m
+
+# --- Viewport rendering (matches the 2D CAD canvas look) --------------------
+BG_COLOR = "#000000"       # pitch-black background
+EDGE_COLOR = "#00ff00"     # green feature edges (geometry_view.EDGE_COLOR)
+GROUND_COLOR = "#303030"   # opaque ground plane — the shadow receiver
+GROUND_Z_M = -0.002        # just below the slab bottom (z = 0): no z-fighting
+GROUND_MARGIN_M = 1.0      # the ground extends past the slab footprint
+SUN_AZIMUTH_DEG = 45.0     # directional "sun" light (the shadow caster)
+SUN_ELEVATION_DEG = 55.0
+SUN_INTENSITY = 1.0
+FILL_INTENSITY = 0.3       # headlight fill so unlit faces are not pure black
+
+
+def _feature_edges(poly: pv.PolyData) -> pv.PolyData:
+    """Sharp edges of a slab mesh as a line mesh (the green CAD overlay)."""
+    return poly.extract_feature_edges(feature_angle=20.0)
 
 
 def earcut_triangles(points: list[tuple[float, float]]) -> tuple[np.ndarray, np.ndarray]:
@@ -151,6 +170,8 @@ class Scene3D(QWidget):
         self._slab: Slab | None = None
         self._slab_full: pv.PolyData | None = None
         self._slab_actor: pv.Actor | None = None
+        self._ground_actor: pv.Actor | None = None
+        self._edge_actor: pv.Actor | None = None
         self._bar_sources: list[_BarSource] = []
         self._mesh_checkboxes: list[QCheckBox] = []
 
@@ -201,7 +222,8 @@ class Scene3D(QWidget):
         side.setLayout(controls)
         side.setMaximumWidth(280)
 
-        self.interactor = QtInteractor(self)
+        self.interactor = QtInteractor(self, lighting="none")
+        self._setup_rendering()
 
         row = QHBoxLayout(self)
         row.addWidget(self.interactor, stretch=1)
@@ -218,6 +240,8 @@ class Scene3D(QWidget):
                    tuple(self.interactor.camera.up))
                   if self._slab_full is not None else None)
         self.interactor.clear()
+        # Lights are stripped by clear(): reinstall the rendering look.
+        self._setup_rendering()
         # Stationary XYZ orientation reference in the viewport corner
         # (getattr indirection as in _reset_camera: untyped C-extension base).
         add_axes = getattr(self.interactor, "add_axes")  # noqa: B009
@@ -242,6 +266,12 @@ class Scene3D(QWidget):
             self._slab_full, color="lightgray",
             opacity=self._opacity_slider.value() / 100.0,
         )
+        # Opaque ground plane (the shadow receiver) + green edge overlay.
+        # The edge actor stays opaque at any slab opacity.
+        self._ground_actor = self.interactor.add_mesh(
+            self._build_ground_mesh(), color=GROUND_COLOR, opacity=1.0)
+        self._edge_actor = self.interactor.add_mesh(
+            _feature_edges(self._slab_full), color=EDGE_COLOR, line_width=2.0)
 
         for mesh_index, mesh in enumerate(meshes):
             instances = [i for i in result.instances if i.mesh_index == mesh_index]
@@ -276,11 +306,43 @@ class Scene3D(QWidget):
 
     def clear_scene(self) -> None:
         self.interactor.clear()
+        self._setup_rendering()
         self._bar_sources.clear()
         self._mesh_checkboxes.clear()
         self._slab_full = None
         self._slab_actor = None
+        self._ground_actor = None
+        self._edge_actor = None
         self._status.clear()
+
+    # ------------------------------------------------------------- rendering
+
+    def _setup_rendering(self) -> None:
+        """(Re-)install the viewport look: black background, sun + fill lights,
+        shadow pass. Renderer.clear() strips lights, so this runs after every
+        clear() (enable_shadows is idempotent)."""
+        # getattr indirection + noqa: the checker cannot bind BasePlotter
+        # methods through QtInteractor's untyped C-extension base class.
+        set_background = getattr(self.interactor, "set_background")  # noqa: B009
+        set_background(BG_COLOR)
+        sun = pv.Light(light_type="scene light", intensity=SUN_INTENSITY)
+        sun.set_direction_angle(SUN_AZIMUTH_DEG, SUN_ELEVATION_DEG)
+        self.interactor.add_light(sun)
+        # Camera-axis fill so faces turned away from the sun are not black.
+        self.interactor.add_light(
+            pv.Light(light_type="headlight", intensity=FILL_INTENSITY))
+        enable_shadows = getattr(self.interactor, "enable_shadows")  # noqa: B009
+        enable_shadows()
+
+    def _build_ground_mesh(self) -> pv.PolyData:
+        """Opaque ground plane under the slab footprint: the shadow receiver."""
+        assert self._slab is not None
+        xs = [p[0] for p in self._slab.points_m]
+        ys = [p[1] for p in self._slab.points_m]
+        size = max(max(xs) - min(xs), max(ys) - min(ys)) + 2.0 * GROUND_MARGIN_M
+        return pv.Plane(center=((min(xs) + max(xs)) / 2.0,
+                                (min(ys) + max(ys)) / 2.0, GROUND_Z_M),
+                        direction=(0.0, 0.0, 1.0), i_size=size, j_size=size)
 
     # ------------------------------------------------------------- controls
 
@@ -301,8 +363,11 @@ class Scene3D(QWidget):
         """Rebuild bar/slab geometry at the current cut position."""
         mode = self._cut_axis.currentIndex()
         if mode == 0 or self._slab_full is None:
-            if self._slab_actor is not None:
-                self._slab_actor.mapper.SetInputData(self._slab_full)
+            if self._slab_full is not None:
+                if self._slab_actor is not None:
+                    self._slab_actor.mapper.SetInputData(self._slab_full)
+                if self._edge_actor is not None:
+                    self._edge_actor.mapper.SetInputData(_feature_edges(self._slab_full))
             for source in self._bar_sources:
                 self._set_source_mesh(source, source.lines)
             return
@@ -314,6 +379,8 @@ class Scene3D(QWidget):
         clipped_slab = self._slab_full.clip(normal=normal, origin=origin)
         if self._slab_actor is not None:
             self._slab_actor.mapper.SetInputData(clipped_slab)
+        if self._edge_actor is not None:
+            self._edge_actor.mapper.SetInputData(_feature_edges(clipped_slab))
         for source in self._bar_sources:
             truncated = truncate_for_cut(source.lines, axis, position_m)
             self._set_source_mesh(source, truncated)

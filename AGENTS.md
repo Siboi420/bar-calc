@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 85 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 89 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -26,11 +26,11 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 |------|------|
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
-| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces; `inset_polygon` mitre-insets the top face for sloped slabs) |
+| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces; `inset_polygon` mitre-insets the top face for sloped slabs; slope-wrapped top mesh — top bars run down the sloped face to the base outline, legs counted in plan/cutting length) |
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params + shape Template dialog (square/circle/trapezoid/triangle) + Circle tool + Slope run / Slope start spins; parameter edits (thickness, covers, slopes) emit `canvas.changed` so Results and the 3D viewport refresh on every geometry update; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
 | reinf_view.py | Reinforcement tab: bar library + collapsible mesh list (QTreeWidget, no table grid: a collapsed mesh row shows only its mesh ID/number; expanding lists every variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps, Colour — one per line as labelled combos/edits/a swatch button on the detail child, collapsed by default; the widget maps are stored on the detail item via `Qt.ItemDataRole.UserRole`); Spacing / No. bars modes, custom hook + bend 2 lengths, per-mesh colour |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
-| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view; sloped prisms — inset top cap + sloped wall quads; `slope_start_m` adds a vertical wall band under the sloped one) |
+| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view; sloped prisms — inset top cap + sloped wall quads; `slope_start_m` adds a vertical wall band under the sloped one; black background + green feature edges + opaque ground shadow plane — `_setup_rendering` reinstalls lights/shadows after every `clear()`) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
 | project_io.py | JSON save/load (SI units, PROJECT_VERSION = 7; older versions load with the new fields = None) |
 | export.py | CSV/XLSX writers (openpyxl) |
@@ -128,7 +128,19 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - Top reinforcement of a sloped slab sits on the reduced face: span shrinks by
   2×run, z stays at the top-cover line. Asserted by
   `test_sloped_slab_top_reinforcement_on_reduced_face` (6×4 slab, run 0.6 →
-  top X-bar plan length 4.75, z 0.27; bottom X-bar 5.9).
+  top X-bar centreline on the reduced face — 4.75 m span, z 0.27 — wrapped
+  plan length 4.75 + 2·hypot(0.625, 0.27); bottom X-bar 5.9).
+- Slope wrap: on a sloped slab every top-mesh bar continues past the reduced
+  top face DOWN the sloped face to the bottom of the slope (base outline).
+  `calc._wrap_leg_endpoint_m` casts a ray from each clipped centreline endpoint
+  along the outward normal of the offset-boundary edge (vertex normals averaged,
+  as in `inset_polygon`) and stops it on the base outline; leg z is
+  `slope_start_m or 0`. Both leg lengths count in plan AND cutting length;
+  `centreline_m` stays the flat reduced-face pair (the wrap lives in
+  `polyline_m` only), so flat-slab tests and Case-1 numbers are untouched.
+  Wrapped plain bars draw as 3 cells, hooked as 5
+  (`test_wrapped_bars_render_expected_cells`); leg ends land on the base
+  outline (`test_slope_wrap_legs_land_on_base_outline`, L-shaped outline).
 - 3D sloped prism: `view_3d.build_slab_mesh` earcuts the inset polygon for the
   top cap; cell-count invariant `2*len(tris) + len(points)` still holds
   (`test_slab_prism_sloped`).
@@ -136,7 +148,9 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   face). The walls stay vertical from the bottom up to that height, then taper
   to the same inset top outline — so bar placement is UNCHANGED (top mesh still
   on the inset outline, bottom on the full one; asserted by
-  `test_slope_start_does_not_change_rebar`). Validation: needs `slope_run_m`,
+  `test_slope_start_wraps_to_slope_bottom` — only the wrap legs move, ending at
+  `slope_start_m` instead of the slab bottom, so the top lengths differ).
+  Validation: needs `slope_run_m`,
   must be ≥ 0 and < thickness. In 3D `build_slab_mesh` adds a ring at
   `slope_start_m` (full outline) → the wall becomes two bands and the cell
   count grows by `len(points)` (`test_slab_prism_sloped_partial`). The "Slope

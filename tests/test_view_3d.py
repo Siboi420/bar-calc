@@ -13,9 +13,11 @@ from pyvista import _vtk
 
 from calc import calculate_bars
 from cli import case1_inputs
-from model import Mesh, Slab
+from model import BarType, Mesh, Slab
 from view_3d import (
+    GROUND_Z_M,
     Scene3D,
+    _feature_edges,
     build_bar_lines,
     build_slab_mesh,
     earcut_triangles,
@@ -212,3 +214,60 @@ def test_set_scene_uses_mesh_colour(qapp) -> None:
     scene.set_scene(slab, [coloured], result)
     assert scene._bar_sources[0].colour == "#ff0000"
     scene.clear_scene()
+
+
+def test_feature_edges_extract_slab_edges():
+    """The green CAD overlay: sharp edges of the slab prism survive the
+    20-degree feature angle (wall-to-cap edges, pure geometry)."""
+    slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
+                slope_run_m=0.6)
+    edges = _feature_edges(build_slab_mesh(slab))
+    assert edges.n_cells > 0
+
+
+def test_wrapped_bars_render_expected_cells():
+    """Slope-wrapped top bars bend the drawing polyline: a plain wrapped bar
+    renders as 3 two-point cells, a hooked one as 5."""
+    slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
+                slope_run_m=0.6)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    plain = calculate_bars(slab, [Mesh(direction="X", bar_type=d10,
+                                       spacing_m=0.150, layer_side="top")])
+    assert build_bar_lines(plain.instances).n_cells == 3 * len(plain.instances)
+    hooked = calculate_bars(slab, [Mesh(direction="X", bar_type=d10,
+                                        spacing_m=0.150, layer_side="top",
+                                        hook_angle_deg=135)])
+    assert build_bar_lines(hooked.instances).n_cells == 5 * len(hooked.instances)
+
+
+def test_scene3d_rendering_setup(qapp) -> None:
+    """Black background, sun + fill lights, shadow pass, opaque ground plane
+    and green edge overlay; the lights survive a scene rebuild."""
+    slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
+                slope_run_m=0.6)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    mesh = Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="top")
+    result = calculate_bars(slab, [mesh])
+    scene = Scene3D()
+    scene.set_scene(slab, [mesh], result)
+    renderer = scene.interactor.renderer
+    assert renderer.GetBackground() == (0.0, 0.0, 0.0)
+    assert len(renderer.lights) == 2  # sun (shadow caster) + headlight fill
+    assert renderer._render_passes._shadow_map_pass is not None
+    # Opaque ground plane below the slab: larger than the footprint.
+    assert scene._ground_actor is not None
+    xmin, xmax, ymin, ymax, zmin, zmax = scene._ground_actor.bounds
+    assert abs(zmin - GROUND_Z_M) < 1e-9 and abs(zmax - GROUND_Z_M) < 1e-9
+    assert xmax - xmin > 6.0 and ymax - ymin > 4.0
+    # Green edge overlay (EDGE_COLOR #00ff00).
+    assert scene._edge_actor is not None
+    assert np.allclose(scene._edge_actor.prop.color.float_rgb, (0.0, 1.0, 0.0))
+    # Lights are stripped by clear(): the rebuild reinstalls them.
+    scene.set_scene(slab, [mesh], result)
+    assert len(renderer.lights) == 2
+    assert renderer._render_passes._shadow_map_pass is not None
+    scene.clear_scene()
+    assert scene._ground_actor is None and scene._edge_actor is None
