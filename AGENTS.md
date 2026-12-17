@@ -16,24 +16,27 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   value wins; note the bare-category rule — `qt.qpa.wayland.*=false`
   does NOT match the bare category). `QT_QPA_PLATFORM=xcb` also works
   if Wayland misbehaves.
-- UI lag (viewport drags, mesh edits stuttering for seconds) is NOT the
-  app: measured on the real display the whole 3D mechanism is fast
-  (`set_scene` 64 ms incl. axes/lights/camera, per-frame `render()`
-  avg 1.6 ms on a 956-bar scene; 2D paints 0.2 ms). Fullscreen is no
-  slower: 60 Hz synthetic pan and 3D camera rotation on DP-2
-  (1920x1080@144) show 0 stalls >60 ms, 3D render 3.9 ms/frame, 0
-  eglSwapBuffers errors. The only reproducible anomaly is VRAM
-  exhaustion: strata holds ~9.6 GB of 11.3 GB (only ~240 MiB free) and
-  KWin logs `Failed to allocate a graphics buffer for a swapchain`
-  (18x this session, clustered around probe/GPU bursts) — a fullscreen
-  swapchain needs bigger buffers so it fails sooner. egl BAD_ALLOC
-  (0x3003) is the same pressure. Real-pointer injection was tried and
-  failed (uinput device gets ID_INPUT_MOUSE=1 but KWin never moves the
-  pointer; XWayland XTest fake motion is a no-op). To catch a real
-  stall run the app with the watchdog `/tmp/lag_watch.py` (logs >150 ms
-  main-loop gaps, >80 ms Qt events, stack dumps, free VRAM, KWin
-  errors) and reproduce, then read /tmp/lag_report.txt. Fix is freeing
-  VRAM (browsers) or tuning the strata server, not changing bar-calc.
+- UI lag (fullscreen + 3D viewport stuttering for seconds) is NOT the
+  app logic: the whole 3D mechanism is fast (`set_scene` 64 ms incl.
+  axes/lights/camera, per-frame `render()` avg 1.6 ms on a 956-bar
+  scene; 2D paints 0.2 ms; 60 Hz synthetic pan and 3D camera rotation
+  in fullscreen show 0 stalls >60 ms, 3D render 3.9 ms/frame). The
+  stall is VRAM exhaustion, confirmed by the in-process watchdog
+  `/tmp/lag_watch.py`: the stall lands in a `MouseMove` on QtInteractor
+  (2.29 s), window close 2.5 s, tab button release 1.2 s — all GL paths.
+  Kernel log has 1290x `nvidia-drm ... Failed to allocate NVKMS memory
+  for GEM object` and KWin logs `Failed to allocate a graphics buffer
+  for a swapchain` (110 NVKMS in the stall minute alone). Cause:
+  strata holds ~9.6 GiB of 11.3 GiB; free VRAM is 357 MiB before the
+  app, 180 MiB with the app fullscreen on the 3D tab (bar-calc needs
+  ~177 MiB there, VTK 8x MSAA alone ~54 MiB — SetMultiSamples(0) would
+  free that). Fullscreen + 3D is the worst case because the swapchain
+  and the MSAA FBO are biggest. Real-pointer injection is unavailable
+  (uinput device registers ID_INPUT_MOUSE=1 but KWin never moves the
+  pointer; XWayland XTest is a no-op). Fix on the machine: free VRAM
+  (close Firefox ~229 MiB / Slack ~95 / Hermes ~104) or raise strata's
+  `--vram-reserve-mib` (currently 512; strata settings key
+  `vram_reserve_mib`, needs a strata restart). Not a bar-calc fix.
 - IFC import sample: `samples/slab.ifc` (used by tests/test_calc.py)
 
 ## How to verify
