@@ -6,9 +6,10 @@ import os
 import sys
 from pathlib import Path
 
-# WSLg's Wayland backend drops EGL surfaces (eglSwapBuffers 0x3003/0x3000
-# spam); XWayland is stable. setdefault: an explicit QT_QPA_PLATFORM wins.
-os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
+# NVIDIA + Wayland: Qt's wayland backend intermittently fails eglSwapBuffers
+# (EGL_BAD_ALLOC 0x3003 spam, KDE bko#480800) while rendering stays correct.
+# Quiet that known-noise category; the window renders fine either way.
+os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.wayland.*=false")
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
