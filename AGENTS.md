@@ -16,6 +16,16 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   value wins; note the bare-category rule — `qt.qpa.wayland.*=false`
   does NOT match the bare category). `QT_QPA_PLATFORM=xcb` also works
   if Wayland misbehaves.
+- UI lag (viewport drags, mesh edits stuttering for seconds) is NOT the
+  app: measured on the real display the whole 3D mechanism is fast
+  (`set_scene` 64 ms incl. axes/lights/camera, per-frame `render()`
+  avg 1.6 ms on a 956-bar scene; 2D paints 0.2 ms). It is GPU contention
+  from the strata inference server (the agent's own model): it holds
+  ~9.6 GB of the 11.3 GB VRAM resident and saturates the GPU (99% util)
+  during every inference burst — the lag tracks agent activity and the
+  egl BAD_ALLOC spam is the same VRAM pressure. Verify with
+  `nvidia-smi` at an idle moment; fix by freeing VRAM (browsers) or
+  tuning the strata server, not by changing bar-calc.
 - IFC import sample: `samples/slab.ifc` (used by tests/test_calc.py)
 
 ## How to verify
