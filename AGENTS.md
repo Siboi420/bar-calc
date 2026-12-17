@@ -19,13 +19,21 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - UI lag (viewport drags, mesh edits stuttering for seconds) is NOT the
   app: measured on the real display the whole 3D mechanism is fast
   (`set_scene` 64 ms incl. axes/lights/camera, per-frame `render()`
-  avg 1.6 ms on a 956-bar scene; 2D paints 0.2 ms). It is GPU contention
-  from the strata inference server (the agent's own model): it holds
-  ~9.6 GB of the 11.3 GB VRAM resident and saturates the GPU (99% util)
-  during every inference burst — the lag tracks agent activity and the
-  egl BAD_ALLOC spam is the same VRAM pressure. Verify with
-  `nvidia-smi` at an idle moment; fix by freeing VRAM (browsers) or
-  tuning the strata server, not by changing bar-calc.
+  avg 1.6 ms on a 956-bar scene; 2D paints 0.2 ms). Fullscreen is no
+  slower: 60 Hz synthetic pan and 3D camera rotation on DP-2
+  (1920x1080@144) show 0 stalls >60 ms, 3D render 3.9 ms/frame, 0
+  eglSwapBuffers errors. The only reproducible anomaly is VRAM
+  exhaustion: strata holds ~9.6 GB of 11.3 GB (only ~240 MiB free) and
+  KWin logs `Failed to allocate a graphics buffer for a swapchain`
+  (18x this session, clustered around probe/GPU bursts) — a fullscreen
+  swapchain needs bigger buffers so it fails sooner. egl BAD_ALLOC
+  (0x3003) is the same pressure. Real-pointer injection was tried and
+  failed (uinput device gets ID_INPUT_MOUSE=1 but KWin never moves the
+  pointer; XWayland XTest fake motion is a no-op). To catch a real
+  stall run the app with the watchdog `/tmp/lag_watch.py` (logs >150 ms
+  main-loop gaps, >80 ms Qt events, stack dumps, free VRAM, KWin
+  errors) and reproduce, then read /tmp/lag_report.txt. Fix is freeing
+  VRAM (browsers) or tuning the strata server, not changing bar-calc.
 - IFC import sample: `samples/slab.ifc` (used by tests/test_calc.py)
 
 ## How to verify
