@@ -274,13 +274,14 @@ def test_scene3d_rendering_setup(qapp) -> None:
     assert scene._edge_actor is None
 
 
-def test_scene3d_slab_renders_opaque(qapp) -> None:
-    """The slab is fully opaque; the opacity slider was removed."""
+def test_scene3d_slab_faces_not_drawn(qapp) -> None:
+    """Slab faces are 100% transparent: no slab actor, only edges + bars."""
     slab, meshes = case1_inputs()
     result = calculate_bars(slab, meshes)
     scene = Scene3D()
     scene.set_scene(slab, meshes, result)
-    assert scene._slab_actor is not None
-    assert abs(scene._slab_actor.prop.opacity - 1.0) < 1e-9
+    assert not hasattr(scene, "_slab_actor")
+    assert scene._edge_actor is not None
+    assert scene._bar_sources  # bars are drawn
     assert not hasattr(scene, "_opacity_slider")
     scene.clear_scene()

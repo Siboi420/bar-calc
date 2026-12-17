@@ -1,11 +1,11 @@
 """3D tab: pyvista scene embedded in the Qt window.
 
-Slab is drawn as an opaque prism (earcut-triangulated caps + side walls)
-with green feature edges; bars are tubes at true diameter coloured per mesh
-(Mesh.colour, falling back to the bar type colour). The look matches the 2D
-CAD canvas: pitch-black background, green feature edges, one directional
-"sun" light plus a weak headlight fill (no shadow pass, no ground plane —
-an opaque slab needs neither casting nor receiving visible shadows).
+Slab faces are not drawn at all (100% transparent): only the green feature
+edges and the bar tubes appear — nothing solid to cast or receive shadows
+and no face rasterisation cost. Bars are tubes at true diameter coloured
+per mesh (Mesh.colour, falling back to the bar type colour). The look
+matches the 2D CAD canvas: pitch-black background, green feature edges,
+one directional "sun" light plus a weak headlight fill.
 Controls: per-mesh show/hide checkboxes with legend, X/Y cut plane (verified
 clip semantics: pyvista's default invert keeps the side opposite the normal),
 a stationary XYZ orientation-axes reference, and a reset-view
@@ -166,7 +166,6 @@ class Scene3D(QWidget):
         super().__init__(parent)
         self._slab: Slab | None = None
         self._slab_full: pv.PolyData | None = None
-        self._slab_actor: pv.Actor | None = None
         self._edge_actor: pv.Actor | None = None
         self._bar_sources: list[_BarSource] = []
         self._mesh_checkboxes: list[QCheckBox] = []
@@ -250,8 +249,8 @@ class Scene3D(QWidget):
         self._status.setText(f"Building {n_bars} bars…" if n_bars > 500 else "")
 
         self._slab_full = build_slab_mesh(slab)
-        self._slab_actor = self.interactor.add_mesh(self._slab_full, color="lightgray")
-        # Green edge overlay — the CAD look; the slab itself is opaque.
+        # Green feature edges only — the slab faces stay 100% transparent
+        # (no face rasterisation; edges + bars carry the whole picture).
         self._edge_actor = self.interactor.add_mesh(
             _feature_edges(self._slab_full), color=EDGE_COLOR, line_width=2.0)
 
@@ -292,7 +291,6 @@ class Scene3D(QWidget):
         self._bar_sources.clear()
         self._mesh_checkboxes.clear()
         self._slab_full = None
-        self._slab_actor = None
         self._edge_actor = None
         self._status.clear()
 
@@ -332,11 +330,8 @@ class Scene3D(QWidget):
         """Rebuild bar/slab geometry at the current cut position."""
         mode = self._cut_axis.currentIndex()
         if mode == 0 or self._slab_full is None:
-            if self._slab_full is not None:
-                if self._slab_actor is not None:
-                    self._slab_actor.mapper.SetInputData(self._slab_full)
-                if self._edge_actor is not None:
-                    self._edge_actor.mapper.SetInputData(_feature_edges(self._slab_full))
+            if self._slab_full is not None and self._edge_actor is not None:
+                self._edge_actor.mapper.SetInputData(_feature_edges(self._slab_full))
             for source in self._bar_sources:
                 self._set_source_mesh(source, source.lines)
             return
@@ -346,8 +341,6 @@ class Scene3D(QWidget):
         origin = np.array([position_m if axis == "X" else 0.0,
                            position_m if axis == "Y" else 0.0, 0.0])
         clipped_slab = self._slab_full.clip(normal=normal, origin=origin)
-        if self._slab_actor is not None:
-            self._slab_actor.mapper.SetInputData(clipped_slab)
         if self._edge_actor is not None:
             self._edge_actor.mapper.SetInputData(_feature_edges(clipped_slab))
         for source in self._bar_sources:
