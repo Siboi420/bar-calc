@@ -13,7 +13,7 @@ from pyvista import _vtk
 
 from calc import calculate_bars
 from cli import case1_inputs
-from model import Mesh
+from model import Mesh, Slab
 from view_3d import (
     Scene3D,
     build_bar_lines,
@@ -47,6 +47,23 @@ def test_slab_prism_case1():
     assert prism.n_cells == 2 * len(tris) + len(slab.points_m)
     zmin, zmax = prism.bounds[4], prism.bounds[5]
     assert abs(zmin) < 1e-9 and abs(zmax - slab.thickness_m) < 1e-9
+
+
+def test_slab_prism_sloped():
+    """Sloped footing: same cell count, but the top cap is the outline inset
+    by slope_run_m, so the wall quads become the sloped faces."""
+    slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
+                slope_run_m=0.6)
+    _, tris = earcut_triangles(slab.points_m)
+    prism = build_slab_mesh(slab)
+    assert prism.n_cells == 2 * len(tris) + len(slab.points_m)
+    zmin, zmax = prism.bounds[4], prism.bounds[5]
+    assert abs(zmin) < 1e-9 and abs(zmax - 0.30) < 1e-9
+    # Base ring keeps the full 6 x 4 outline; the top ring is inset by 0.6.
+    top_pts = prism.points[prism.points[:, 2] > 0.30 - 1e-9]
+    assert abs(top_pts[:, 0].max() - top_pts[:, 0].min() - (6.0 - 2 * 0.6)) < 1e-6
+    assert abs(top_pts[:, 1].max() - top_pts[:, 1].min() - (4.0 - 2 * 0.6)) < 1e-6
 
 
 def test_truncate_cut_keeps_half():

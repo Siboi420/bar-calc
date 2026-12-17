@@ -87,12 +87,15 @@ class Mesh:
 
 @dataclass
 class Slab:
-    """Closed simple polygon in plan (metres), any shape — rectangle, L-shape, etc."""
+    """Closed simple polygon in plan (metres), any shape — rectangle, L-shape,
+    etc. `slope_run_m` turns it into a sloped footing: the top face is the
+    base outline mitre-inset by that run (None = flat slab)."""
 
     points_m: list[tuple[float, float]]
     thickness_m: float
     cover_bottom_m: float
     cover_top_m: float
+    slope_run_m: float | None = None  # None = flat slab (constant thickness)
 
     def __post_init__(self) -> None:
         if len(self.points_m) < 3:
@@ -102,6 +105,8 @@ class Slab:
                             ("cover_top_m", self.cover_top_m)):
             if value <= 0.0:
                 raise ValueError(f"Slab.{name} must be positive, got {value}")
+        if self.slope_run_m is not None and self.slope_run_m < 0.0:
+            raise ValueError(f"Slab.slope_run_m must be >= 0 or None, got {self.slope_run_m}")
 
 
 @dataclass(frozen=True)

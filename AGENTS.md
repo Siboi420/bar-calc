@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 62 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 76 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -26,13 +26,13 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 |------|------|
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
-| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces) |
-| geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
+| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces; `inset_polygon` mitre-insets the top face for sloped slabs) |
+| geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params + shape Template dialog (square/circle/trapezoid/triangle) + Circle tool + Slope run spin; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
 | reinf_view.py | Reinforcement tab: bar library + collapsible mesh list (QTreeWidget, no table grid: a collapsed mesh row shows only its mesh ID/number; expanding lists every variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps — one per line as labelled combos/edits on the detail child, collapsed by default; the widget maps are stored on the detail item via `Qt.ItemDataRole.UserRole`); Spacing / No. bars modes, custom hook + bend 2 lengths |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
-| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view) |
+| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view; sloped prisms — inset top cap + sloped wall quads) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
-| project_io.py | JSON save/load (SI units, PROJECT_VERSION = 4; older versions load with the new fields = None) |
+| project_io.py | JSON save/load (SI units, PROJECT_VERSION = 5; older versions load with the new fields = None) |
 | export.py | CSV/XLSX writers (openpyxl) |
 | main_window.py | QMainWindow: horizontal QSplitter — left QTabWidget (Geometry, 3D), right QTabWidget (Reinforcement, Results, ~1/4 of window width by default, stretch 3:1); File menu; 3D scene rebuild deferred until the 3D tab (in the LEFT panel) is shown — `_recalculate` checks `_left_tabs.currentWidget() is view_3d` |
 | cli.py | CLI entry + `case1_inputs()` shared with tests |
@@ -72,9 +72,9 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   polyline as consecutive two-point cells — the per-cell point duplication is
   what keeps `truncate_for_cut`'s pairing exact; don't "share" points across
   cells.
-- Project files: PROJECT_VERSION = 4. v2 adds `n_bars`, v3 `hook_length_m`,
-  v4 the `bend2_*` pair; older files load with the new fields defaulting to
-  None. `load_project` accepts every supported version.
+- Project files: PROJECT_VERSION = 5. v2 adds `n_bars`, v3 `hook_length_m`,
+  v4 the `bend2_*` pair, v5 `slope_run_m`; older files load with the new
+  fields defaulting to None. `load_project` accepts every supported version.
 - Custom hook length: the "Hook len (mm)" column (right of Hook (deg)) sets
   `Mesh.hook_length_m` — the straight leg per hooked end. It overrides the
   factor×db formula INCLUDING the 65 mm floor; the bend deduction still applies
@@ -104,6 +104,34 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   on an internal Renderer); the offscreen tests in tests/test_view_3d.py find
   the widget by diffing `gc.get_objects()` for `vtkOrientationMarkerWidget`
   instances around `set_scene`.
+
+## Sloped footings / templates / circle tool
+
+- Sloped footing = `Slab.slope_run_m` (None = flat). The top face is the base
+  outline mitre-inset by the run (`calc.inset_polygon`); thickness stays
+  constant, so wall quads become exact sloped faces. Mitre (not shapely
+  buffer) keeps vertex count/order and 1:1 pairing for the 3D walls. An
+  over-large run collapses/inverts the polygon — `inset_polygon` checks area
+  AND `within(original)` (a symmetrically inverted mitre still has area > 0).
+  `calc._offset_polygon` applies the inset before top-layer cover offsetting.
+- Top reinforcement of a sloped slab sits on the reduced face: span shrinks by
+  2×run, z stays at the top-cover line. Asserted by
+  `test_sloped_slab_top_reinforcement_on_reduced_face` (6×4 slab, run 0.6 →
+  top X-bar plan length 4.75, z 0.27; bottom X-bar 5.9).
+- 3D sloped prism: `view_3d.build_slab_mesh` earcuts the inset polygon for the
+  top cap; cell-count invariant `2*len(tris) + len(points)` still holds
+  (`test_slab_prism_sloped`).
+- Circle tool (canvas): toggle Circle in the Geometry panel, click the centre,
+  move the mouse for the radius, click (or type mm + Enter) to place. The
+  circle is approximated by `circle_points` with chords ≤ GRID_M so every
+  vertex lands on the 100 mm snap grid — no new primitive, the point pipeline
+  is unchanged. Radius below GRID_M/2 cancels with a readout; Esc cancels.
+- Template dialog ("Template…" button): square / circle / triangle / trapezoid
+  footings (the shapes from the reference diagram) placed centred on the
+  origin via `template_points`; replaces the outline, undoable.
+- Slope run UI: "Slope run" spin in mm; 0 → `None` (flat). Stored as metres on
+  the canvas; `get_slab`/`set_slab` plumb it through, and `main_window` needs
+  no changes — it already passes the Slab object through.
 
 ## Geometry canvas specifics
 

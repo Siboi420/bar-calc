@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from shapely.geometry import Point, Polygon
 
-from calc import calculate_bars
+from calc import calculate_bars, inset_polygon
 from model import BarType, Mesh, Slab
 
 RECTANGLE_M = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
@@ -342,3 +342,48 @@ def test_layer_index_shared_across_faces() -> None:
     assert abs(by_mesh[1] - 0.120) < 1e-12
     # Top layer 0 < offset: one db above the top cover line.
     assert abs(by_mesh[2] - 0.130) < 1e-12
+
+
+# ------------------------------------------------------ sloped footings
+
+def test_inset_polygon_preserves_vertices() -> None:
+    """Mitre inset keeps the vertex count and order; a rectangle insets to a
+    concentric smaller rectangle, a triangle keeps its apex direction."""
+    top = inset_polygon([(0.0, 0.0), (0.0, 2.0), (6.0, 2.0), (6.0, 0.0)], 0.5)
+    assert [c for pt in top for c in pt] == pytest.approx(
+        [0.5, 0.5, 5.5, 0.5, 5.5, 1.5, 0.5, 1.5])
+    tri = inset_polygon([(0.0, 0.0), (2.0, 0.0), (1.0, 2.0)], 0.3)
+    assert len(tri) == 3
+    assert [c for pt in tri for c in pt] == pytest.approx(
+        [0.4854101966249684, 0.3, 1.5145898033750316, 0.3, 1.0, 1.3291796067500632])
+
+
+def test_inset_polygon_run_too_large_raises() -> None:
+    with pytest.raises(ValueError):
+        inset_polygon(RECTANGLE_M, 5.0)   # wider than half the outline
+
+
+def test_slab_slope_run_validation() -> None:
+    with pytest.raises(ValueError):
+        Slab(points_m=list(RECTANGLE_M), thickness_m=0.15,
+             cover_bottom_m=0.025, cover_top_m=0.025, slope_run_m=-0.1)
+
+
+def test_sloped_slab_top_reinforcement_on_reduced_face() -> None:
+    """Sloped footing: the top face is the outline inset by slope_run_m, so
+    top-layer bars sit on the reduced outline at the top cover."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
+                cover_bottom_m=0.05, cover_top_m=0.025, slope_run_m=0.6)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    top = calculate_bars(
+        slab, [Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                    layer_side="top")])
+    bottom = calculate_bars(
+        slab, [Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                    layer_side="bottom")])
+    # Top face x span = 6.0 - 2*(0.6 + 0.025) = 4.75 m; z = 0.30 - 0.025 - db/2.
+    for inst in top.instances:
+        assert abs(inst.plan_length_m - 4.75) < 1e-3
+        assert abs(inst.z_m - 0.27) < 1e-9
+    # Bottom face keeps the full outline minus bottom cover: 6.0 - 2*0.05.
+    assert abs(bottom.instances[0].plan_length_m - 5.9) < 1e-9

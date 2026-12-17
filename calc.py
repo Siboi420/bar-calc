@@ -27,6 +27,7 @@ from dataclasses import replace
 
 from shapely import Geometry
 from shapely.geometry import GeometryCollection, LineString, MultiLineString, Polygon
+from shapely.geometry.polygon import orient
 
 from model import BarInstance, CalculationResult, Mesh, MeshSubtotal, ScheduleRow, Slab
 from units import mm_to_m
@@ -55,10 +56,58 @@ def _mesh_cover_m(slab: Slab, mesh: Mesh) -> float:
     return slab.cover_top_m
 
 
+def inset_polygon(points_m: list[Point], run_m: float) -> list[Point]:
+    """Mitre-inset a simple polygon by run_m: every vertex moves to the
+    intersection of the inward-offset lines of its two adjacent edges, so
+    vertex count and order are preserved and edges stay paired 1:1 (a sloped
+    footing face runs from base vertex i to top vertex i).
+    """
+    ring = list(orient(Polygon(points_m), sign=1.0).exterior.coords)[:-1]  # CCW
+    n = len(ring)
+    normals: list[tuple[float, float]] = []
+    for i in range(n):
+        (x0, y0), (x1, y1) = ring[i], ring[(i + 1) % n]
+        length = math.hypot(x1 - x0, y1 - y0)
+        normals.append((-(y1 - y0) / length, (x1 - x0) / length))  # inward (CCW)
+    out: list[Point] = []
+    for i in range(n):
+        # vertex i = intersection of the offset lines of edges (i-1) and (i)
+        (ax, ay) = ring[i - 1]
+        (bx, by) = ring[i]
+        (cx, cy) = ring[(i + 1) % n]
+        a = (ax + run_m * normals[i - 1][0], ay + run_m * normals[i - 1][1])
+        d1 = (bx - ax, by - ay)  # direction of edge (i-1): ring[i-1] -> ring[i]
+        b = (bx + run_m * normals[i][0], by + run_m * normals[i][1])
+        d2 = (cx - bx, cy - by)
+        cross = d1[0] * d2[1] - d1[1] * d2[0]
+        if abs(cross) < 1e-12:
+            # collinear adjacent edges: the offset lines never meet; push the
+            # vertex along the averaged normal instead
+            nx = normals[i - 1][0] + normals[i][0]
+            ny = normals[i - 1][1] + normals[i][1]
+            norm = math.hypot(nx, ny) or 1.0
+            out.append((ring[i][0] + run_m * nx / norm, ring[i][1] + run_m * ny / norm))
+            continue
+        t = ((b[0] - a[0]) * d2[1] - (b[1] - a[1]) * d2[0]) / cross
+        out.append((a[0] + t * d1[0], a[1] + t * d1[1]))
+    poly = Polygon(out)
+    orig = Polygon(points_m)
+    if not poly.is_valid or poly.area <= 0.0 or not poly.within(orig):
+        raise ValueError(
+            "Slope run is too large for this outline "
+            "(the sloped top face collapses or self-intersects)")
+    return out
+
+
 def _offset_polygon(slab: Slab, mesh: Mesh) -> Polygon:
     """Slab polygon buffered inward by the mesh cover. Mitred joins keep
-    rectangular inner regions sharp instead of rounding corners."""
-    poly = Polygon(slab.points_m)
+    rectangular inner regions sharp instead of rounding corners.
+    On a sloped slab the top layers sit on the reduced top face: their
+    outline is the base outline mitre-inset by the slope run first."""
+    points = slab.points_m
+    if slab.slope_run_m and mesh.layer_side == "top":
+        points = inset_polygon(points, slab.slope_run_m)
+    poly = Polygon(points)
     if not poly.is_valid:
         raise ValueError("Slab polygon is self-intersecting or invalid")
     offset = poly.buffer(-_mesh_cover_m(slab, mesh), join_style="mitre")

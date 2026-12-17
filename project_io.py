@@ -8,8 +8,8 @@ from pathlib import Path
 
 from model import BarType, Mesh, Slab
 
-PROJECT_VERSION = 4          # v4: Mesh.bend2_* (second bend); v1-v3 load with None
-SUPPORTED_VERSIONS = (1, 2, 3, 4)
+PROJECT_VERSION = 5          # v5: Slab.slope_run_m (sloped footing); v1-v4 load with None
+SUPPORTED_VERSIONS = (1, 2, 3, 4, 5)
 
 
 def save_project(path: str, slab: Slab, meshes: list[Mesh]) -> None:
@@ -21,6 +21,7 @@ def save_project(path: str, slab: Slab, meshes: list[Mesh]) -> None:
             "thickness_m": slab.thickness_m,
             "cover_bottom_m": slab.cover_bottom_m,
             "cover_top_m": slab.cover_top_m,
+            "slope_run_m": slab.slope_run_m,
         },
         "meshes": [asdict(mesh) for mesh in meshes],
     }
@@ -51,6 +52,8 @@ def load_project(path: str) -> tuple[Slab, list[Mesh]]:
             thickness_m=float(slab_data["thickness_m"]),
             cover_bottom_m=float(slab_data["cover_bottom_m"]),
             cover_top_m=float(slab_data["cover_top_m"]),
+            slope_run_m=(float(slab_data["slope_run_m"])
+                         if slab_data.get("slope_run_m") is not None else None),
         )
         meshes: list[Mesh] = []
         for data in payload["meshes"]:

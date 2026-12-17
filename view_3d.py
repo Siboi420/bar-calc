@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 from pyvistaqt import QtInteractor
 
+from calc import inset_polygon
 from model import BarInstance, CalculationResult, Mesh, Slab
 from units import mm_to_m
 
@@ -46,22 +47,29 @@ def earcut_triangles(points: list[tuple[float, float]]) -> tuple[np.ndarray, np.
 
 
 def build_slab_mesh(slab: Slab) -> pv.PolyData:
-    """Closed prism: bottom + top caps triangulated, side walls as quads."""
+    """Closed prism: bottom + top caps triangulated, side walls as quads.
+    On a sloped slab the top cap is the base outline mitre-inset by the
+    slope run, so the wall quads become the sloped faces."""
     verts, tris = earcut_triangles(slab.points_m)
     n = len(verts)
     t = slab.thickness_m
+    if slab.slope_run_m:
+        top_verts, top_tris = earcut_triangles(
+            inset_polygon(slab.points_m, slab.slope_run_m))
+    else:
+        top_verts, top_tris = verts, tris
     pts = np.vstack([
         np.column_stack([verts, np.zeros(n)]),
-        np.column_stack([verts, np.full(n, t)]),
+        np.column_stack([top_verts, np.full(n, t)]),
     ])
     faces: list[int] = []
     for tri in tris:
         faces += [3, int(tri[0]), int(tri[1]), int(tri[2])]  # bottom cap
-    for tri in tris:
+    for tri in top_tris:
         faces += [3, n + int(tri[2]), n + int(tri[1]), n + int(tri[0])]  # top cap, reversed
     for i in range(n):
         j = (i + 1) % n
-        faces += [4, i, j, n + j, n + i]  # wall quad
+        faces += [4, i, j, n + j, n + i]  # wall quad (sloped face when sloped)
     return pv.PolyData(pts, faces=np.asarray(faces, dtype=np.int64))
 
 

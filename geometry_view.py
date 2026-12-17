@@ -27,15 +27,18 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFormLayout,
     QGraphicsScene,
     QGraphicsView,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -43,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 from shapely.geometry import Polygon
 
+from calc import inset_polygon
 from model import Slab
 from units import m_to_mm, mm_to_m
 
@@ -65,6 +69,7 @@ SCENE_RECT_M = (-100000.0, -100000.0, 200000.0, 200000.0)
 EDGE_COLOR = "#00ff00"    # green polygon on the black viewport
 LABEL_COLOR = "#ffffff"
 CROSSHAIR_COLOR = "#ff7f0e"
+SLOPE_COLOR = "#ffff00"   # dashed base->top-face corner lines (sloped footing)
 
 
 def snap(p: tuple[float, float]) -> tuple[float, float]:
@@ -73,6 +78,37 @@ def snap(p: tuple[float, float]) -> tuple[float, float]:
         round(round(p[0] / GRID_M) * GRID_M, 9),
         round(round(p[1] / GRID_M) * GRID_M, 9),
     )
+
+
+def circle_points(cx: float, cy: float, radius_m: float) -> list[tuple[float, float]]:
+    """Approximate a circle as a CCW polygon with chords <= GRID_M, so the
+    outline stays on the 100 mm snap grid (segment count grows with radius)."""
+    n = max(24, math.ceil(2.0 * math.pi * radius_m / GRID_M))
+    return [(cx + radius_m * math.cos(2.0 * math.pi * i / n),
+             cy + radius_m * math.sin(2.0 * math.pi * i / n)) for i in range(n)]
+
+
+def template_points(shape: str, dims: dict[str, float]) -> list[tuple[float, float]]:
+    """Footing template outlines in metres, centred on the origin, CCW.
+
+    Square/Circle: one width/diameter; Triangle: base b + length l;
+    Trapezoid: top b + bottom B + length l (the reference diagram shapes).
+    """
+    if shape == "Square":
+        h = dims["b"] / 2.0
+        return [(-h, -h), (h, -h), (h, h), (-h, h)]
+    if shape == "Circle":
+        return circle_points(0.0, 0.0, dims["d"] / 2.0)
+    if shape == "Triangle":
+        return [(-dims["b"] / 2.0, -dims["l"] / 2.0),
+                (dims["b"] / 2.0, -dims["l"] / 2.0),
+                (0.0, dims["l"] / 2.0)]
+    if shape == "Trapezoid":
+        return [(-dims["B"] / 2.0, -dims["l"] / 2.0),
+                (dims["B"] / 2.0, -dims["l"] / 2.0),
+                (dims["b"] / 2.0, dims["l"] / 2.0),
+                (-dims["b"] / 2.0, dims["l"] / 2.0)]
+    raise ValueError(f"Unknown template shape {shape!r}")
 
 
 class VertexDialog(QDialog):
@@ -104,6 +140,80 @@ class VertexDialog(QDialog):
         return (mm_to_m(self._x.value()), mm_to_m(self._y.value()))
 
 
+def _template_spin(value: float) -> QDoubleSpinBox:
+    """Dimension spin box for the footing templates (mm)."""
+    s = QDoubleSpinBox()
+    s.setRange(100.0, 20000.0)
+    s.setSingleStep(50.0)
+    s.setDecimals(0)
+    s.setSuffix(" mm")
+    s.setValue(value)
+    return s
+
+
+def _template_page(rows: list[tuple[str, QDoubleSpinBox]]) -> QWidget:
+    """One template page: labelled dimension fields in a form layout."""
+    w = QWidget()
+    form = QFormLayout(w)
+    for label, widget in rows:
+        form.addRow(label, widget)
+    return w
+
+
+class TemplateDialog(QDialog):
+    """Footing shape template: square / circle / triangle / trapezoid with
+    the reference diagram's dimensions (mm); returns the outline centred on
+    the origin."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Footing template")
+
+        self._shape = QComboBox()
+        self._shape.addItems(["Square", "Circle", "Triangle", "Trapezoid"])
+        self._square_b = _template_spin(2000.0)
+        self._circle_d = _template_spin(2000.0)
+        self._tri_b = _template_spin(2000.0)
+        self._tri_l = _template_spin(2000.0)
+        self._trap_b = _template_spin(1000.0)   # top width b
+        self._trap_big_b = _template_spin(2000.0)  # bottom width B
+        self._trap_l = _template_spin(2000.0)
+
+        stack = QStackedWidget()
+        stack.addWidget(_template_page([("Width B", self._square_b)]))
+        stack.addWidget(_template_page([("Diameter D", self._circle_d)]))
+        stack.addWidget(_template_page([("Base B", self._tri_b),
+                                        ("Length L", self._tri_l)]))
+        stack.addWidget(_template_page([("Top b", self._trap_b),
+                                        ("Bottom B", self._trap_big_b),
+                                        ("Length L", self._trap_l)]))
+        self._shape.currentIndexChanged.connect(stack.setCurrentIndex)
+
+        header = QFormLayout()
+        header.addRow("Shape", self._shape)
+        header.addRow(stack)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(header)
+        layout.addWidget(buttons)
+
+    def points_m(self) -> list[tuple[float, float]]:
+        shape = self._shape.currentText()
+        dims = {
+            "Square": {"b": mm_to_m(self._square_b.value())},
+            "Circle": {"d": mm_to_m(self._circle_d.value())},
+            "Triangle": {"b": mm_to_m(self._tri_b.value()),
+                         "l": mm_to_m(self._tri_l.value())},
+            "Trapezoid": {"b": mm_to_m(self._trap_b.value()),
+                          "B": mm_to_m(self._trap_big_b.value()),
+                          "l": mm_to_m(self._trap_l.value())},
+        }[shape]
+        return template_points(shape, dims)
+
+
 class GeometryCanvas(QGraphicsView):
     """Plan canvas: left-click adds a vertex, drag moves one, right-click
     deletes, double-click opens numeric entry. Wheel zooms at the cursor.
@@ -124,6 +234,10 @@ class GeometryCanvas(QGraphicsView):
         self._history: list[list[tuple[float, float]]] = []  # pre-edit snapshots
         self._zoom = 1.0          # cumulative wheel-zoom factor vs base transform
         self.ortho_mode = False
+        self.circle_mode = False    # circle tool: click centre, then click/type radius
+        self._circle_centre: QPointF | None = None
+        self._circle_cursor: QPointF | None = None
+        self.slope_run_m = 0.0      # > 0: draw dashed base->top-face corner lines
         self._drawing = False     # drawing mode: crosshair / dimension / HUD shown
         self._dist_buf = ""       # typed distance in mm, committed on Enter
         # Middle-drag pan: anchor + scrollbar values at press. Panning moves
@@ -154,8 +268,16 @@ class GeometryCanvas(QGraphicsView):
         self._points = [(float(x), float(y)) for x, y in points]
         self._history.clear()
         self._dist_buf = ""   # typed digits would be stale against a new outline
+        self._circle_centre = None
+        self._circle_cursor = None
         self.rebuild()
         self.changed.emit()
+
+    def cancel_circle(self) -> None:
+        """Drop a pending circle-tool preview (tool toggled off / Esc)."""
+        self._circle_centre = None
+        self._circle_cursor = None
+        self.rebuild()
 
     def append_vertex(self, p: tuple[float, float]) -> None:
         self._history.append(list(self._points))
@@ -227,7 +349,7 @@ class GeometryCanvas(QGraphicsView):
         handle size at any zoom. ``t`` maps scene → device; every overlay is
         positioned via ``t.map`` after resetting the painter transform."""
         n = len(self._points)
-        if n == 0 and self._landing is None:
+        if n == 0 and self._landing is None and self._circle_centre is None:
             return
         t = painter.worldTransform()
         painter.save()
@@ -255,6 +377,10 @@ class GeometryCanvas(QGraphicsView):
         for x, y in self._points:
             d = t.map(QPointF(x, y))
             painter.drawEllipse(d, HANDLE_R_PX, HANDLE_R_PX)
+        if self.slope_run_m > 0.0 and n >= 3:
+            self._draw_slope_lines(painter, t)
+        if self._circle_centre is not None:
+            self._draw_circle_preview(painter, t)
         if self._drawing and self._landing is not None:
             self._draw_crosshair(painter, t)
             if n >= 1:
@@ -327,6 +453,45 @@ class GeometryCanvas(QGraphicsView):
         painter.setPen(QColor(LABEL_COLOR))
         painter.drawText(QPointF(d.x() + 12, d.y() + 16), f"{self._dist_buf} mm")
 
+    def _draw_slope_lines(self, painter: QPainter, t: QTransform) -> None:
+        """Dashed base→top-face corner lines of a sloped footing (the sloped
+        faces seen in plan), mirroring calc.inset_polygon."""
+        try:
+            top = inset_polygon(self._points, self.slope_run_m)
+        except ValueError:
+            return   # run too large for the outline — nothing meaningful to draw
+        painter.setPen(QPen(QColor(SLOPE_COLOR), 1, Qt.PenStyle.DashLine))
+        for (bx, by), (tx, ty) in zip(self._points, top, strict=True):
+            painter.drawLine(t.map(QPointF(bx, by)), t.map(QPointF(tx, ty)))
+
+    def _draw_circle_preview(self, painter: QPainter, t: QTransform) -> None:
+        """Crosshair at the pending circle centre + dashed circle at the
+        current radius, with the radius in mm."""
+        centre = self._circle_centre
+        if centre is None:
+            return
+        d = t.map(centre)
+        w = self.viewport().width()
+        h = self.viewport().height()
+        painter.setPen(QPen(QColor(CROSSHAIR_COLOR), 1))
+        painter.drawLine(0, int(d.y()), w - 1, int(d.y()))
+        painter.drawLine(int(d.x()), 0, int(d.x()), h - 1)
+        cursor = self._circle_cursor
+        if cursor is not None:
+            c = t.map(cursor)
+            radius_px = math.hypot(c.x() - d.x(), c.y() - d.y())
+            pen = QPen(QColor(CROSSHAIR_COLOR), 1, Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            painter.drawEllipse(d, radius_px, radius_px)
+            font = painter.font()
+            font.setPixelSize(LABEL_FONT_PX)
+            painter.setFont(font)
+            radius_mm = m_to_mm(math.hypot(cursor.x() - centre.x(),
+                                           cursor.y() - centre.y()))
+            painter.setPen(QColor(LABEL_COLOR))
+            painter.drawText(QPointF(c.x() + 12, c.y() + 16),
+                             f"R {radius_mm:.0f} mm")
+
     # ------------------------------------------------------------- mouse
 
     def _handle_at(self, scene_pos: QPointF) -> int | None:
@@ -382,6 +547,15 @@ class GeometryCanvas(QGraphicsView):
                 self._history.append(list(self._points))
                 self._drag_index = index
                 return
+            if self.circle_mode:
+                self._circle_centre = QPointF(*snap((scene_pos.x(), scene_pos.y())))
+                self._circle_cursor = scene_pos
+                self._dist_buf = ""
+                self.readout.emit(
+                    "Circle: move to set the radius; click, or type a radius in mm "
+                    "+ Enter. Esc cancels.")
+                self.viewport().update()
+                return
             target = scene_pos
             if self.ortho_mode and self._points:
                 target = self._snap_ortho(target, len(self._points))
@@ -414,6 +588,15 @@ class GeometryCanvas(QGraphicsView):
             self._view_touched = True
             return
         scene_pos = self.mapToScene(event.position().toPoint())
+        if self._drag_index is None and self._circle_centre is not None:
+            self._circle_cursor = scene_pos
+            radius = math.hypot(scene_pos.x() - self._circle_centre.x(),
+                                scene_pos.y() - self._circle_centre.y())
+            self.readout.emit(
+                f"Circle radius = {m_to_mm(radius):.0f} mm — click to place, "
+                "or type a radius + Enter")
+            self.viewport().update()
+            return
         if self._drag_index is None:
             self._cursor = scene_pos
             self._landing = self._landing_point(scene_pos)
@@ -447,6 +630,8 @@ class GeometryCanvas(QGraphicsView):
     def leaveEvent(self, event: QEvent) -> None:
         self._cursor = None
         self._landing = None
+        if self._circle_centre is not None:
+            self._circle_cursor = None
         self.viewport().update()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
@@ -483,6 +668,10 @@ class GeometryCanvas(QGraphicsView):
         if event.button() == Qt.MouseButton.MiddleButton and self._pan_anchor is not None:
             self._pan_anchor = None
             return
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self._drag_index is None and self._circle_centre is not None):
+            self._commit_circle()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self._drag_index is not None:
             self._drag_index = None
             self.changed.emit()
@@ -512,14 +701,20 @@ class GeometryCanvas(QGraphicsView):
         direction; Backspace edits the buffer."""
         if event.key() == Qt.Key.Key_Escape:
             self._drawing = False
+            self._circle_centre = self._circle_cursor = None
             self._dist_buf = ""
             self._landing = None
             self.viewport().update()
             return
-        if self._drawing and self._drag_index is None:
+        if (self._drawing or self._circle_centre is not None) and self._drag_index is None:
             key = event.key()
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                self._commit_distance()
+                if self._circle_centre is not None:
+                    radius = self._typed_value_m()
+                    if radius is not None:
+                        self._commit_circle(radius)
+                else:
+                    self._commit_distance()
                 self.viewport().update()
                 return
             if key == Qt.Key.Key_Backspace:
@@ -541,13 +736,8 @@ class GeometryCanvas(QGraphicsView):
         """Place a vertex at the typed distance (mm) from the last point,
         along the crosshair direction. Exact — no grid snap, or typed
         distances would be meaningless. Undoable via append_vertex history."""
-        try:
-            value = float(self._dist_buf)
-        except ValueError:
-            self._dist_buf = ""
-            return
-        self._dist_buf = ""
-        if value <= 0.0 or not self._points:
+        step = self._typed_value_m()
+        if step is None or not self._points:
             return
         last = self._points[-1]
         dx = dy = 0.0
@@ -562,9 +752,48 @@ class GeometryCanvas(QGraphicsView):
             else:
                 dx = 1.0
         length = math.hypot(dx, dy)
-        step = mm_to_m(value)
         self.append_vertex((last[0] + dx / length * step,
                             last[1] + dy / length * step))
+
+    def _typed_value_m(self) -> float | None:
+        """Consume the digit buffer as a positive millimetre value; None if
+        empty/invalid/zero (the buffer is cleared either way)."""
+        try:
+            value = float(self._dist_buf)
+        except ValueError:
+            value = 0.0
+        self._dist_buf = ""
+        return mm_to_m(value) if value > 0.0 else None
+
+    def _commit_circle(self, typed_radius_m: float | None = None) -> None:
+        """Place the circle-tool outline (click radius or typed radius in m).
+        Undoable via the same history as vertex edits."""
+        centre = self._circle_centre
+        if centre is None:
+            return
+        cursor = self._circle_cursor
+        dx = cursor.x() - centre.x() if cursor is not None else 1.0
+        dy = cursor.y() - centre.y() if cursor is not None else 0.0
+        self._circle_centre = self._circle_cursor = None
+        self._dist_buf = ""
+        if typed_radius_m is None:
+            radius = math.hypot(dx, dy)
+        else:
+            radius = typed_radius_m
+            length = math.hypot(dx, dy)
+            if length > 1e-9:
+                dx, dy = dx / length, dy / length
+            else:
+                dx, dy = 1.0, 0.0   # typed radius with no direction: +X
+        if radius < GRID_M / 2.0:
+            self.readout.emit("Circle cancelled: radius below the 100 mm snap grid.")
+            self.viewport().update()
+            return
+        self._history.append(list(self._points))
+        self._points = circle_points(centre.x(), centre.y(), radius)
+        self.rebuild()
+        self.changed.emit()
+        self.readout.emit(f"Circle placed: Ø {m_to_mm(2.0 * radius):.0f} mm.")
 
 
 class GeometryPanel(QWidget):
@@ -590,6 +819,17 @@ class GeometryPanel(QWidget):
         self._ortho_box = QCheckBox("Ortho")
         self._ortho_box.toggled.connect(lambda on: setattr(self.canvas, "ortho_mode", on))
         entry_row.addWidget(self._ortho_box)
+        self._circle_box = QPushButton("Circle")
+        self._circle_box.setCheckable(True)
+        self._circle_box.setToolTip(
+            "Circle tool: click the centre, then click (or type a radius in mm + Enter)")
+        self._circle_box.toggled.connect(self._on_circle_toggled)
+        entry_row.addWidget(self._circle_box)
+        template_button = QPushButton("Template…")
+        template_button.setToolTip(
+            "Insert a square / circle / triangle / trapezoid footing template")
+        template_button.clicked.connect(self._insert_template)
+        entry_row.addWidget(template_button)
         entry_row.addStretch(1)
         self._undo_shortcut = QShortcut(QKeySequence.StandardKey.Undo, self)
         self._undo_shortcut.activated.connect(self.canvas.undo)
@@ -598,11 +838,16 @@ class GeometryPanel(QWidget):
         self._thickness = QDoubleSpinBox()
         self._cover_bottom = QDoubleSpinBox()
         self._cover_top = QDoubleSpinBox()
+        self._slope_run = QDoubleSpinBox()
         for spin in (self._thickness, self._cover_bottom, self._cover_top):
             spin.setRange(10.0, 2000.0)
             spin.setSingleStep(5.0)
             spin.setDecimals(0)
             spin.setSuffix(" mm")
+        self._slope_run.setRange(0.0, 5000.0)   # 0 = flat slab
+        self._slope_run.setSingleStep(50.0)
+        self._slope_run.setDecimals(0)
+        self._slope_run.setSuffix(" mm")
         self._thickness.setValue(150.0)
         self._cover_bottom.setValue(25.0)
         self._cover_top.setValue(25.0)
@@ -612,6 +857,8 @@ class GeometryPanel(QWidget):
         params.addWidget(self._cover_bottom)
         params.addWidget(QLabel("Cover top"))
         params.addWidget(self._cover_top)
+        params.addWidget(QLabel("Slope run"))
+        params.addWidget(self._slope_run)
         params.addStretch(1)
 
         self._area_label = QLabel("Area: —")
@@ -619,9 +866,13 @@ class GeometryPanel(QWidget):
         self._status_label = QLabel("Click to draw (the first click starts; 100 mm snap, "
                                     "ortho-aware); type a distance in mm + Enter to place "
                                     "the next vertex along the crosshair; Esc exits drawing "
-                                    "mode. Drag moves; right-click deletes; double-click "
-                                    "edits numerically; Shift = orthogonal; middle-drag = "
-                                    "pan; wheel = zoom; Ctrl+Z = undo.")
+                                    "mode. Template… inserts square/circle/triangle/"
+                                    "trapezoid footings; Circle tool: click the centre, "
+                                    "then click or type a radius + Enter; Slope run > 0 "
+                                    "makes a sloped footing (top face inset, dashed "
+                                    "corner lines). Drag moves; right-click deletes; "
+                                    "double-click edits numerically; Shift = orthogonal; "
+                                    "middle-drag = pan; wheel = zoom; Ctrl+Z = undo.")
         # Wrap instead of forcing the window wide (its text width was the
         # left pane's minimumSizeHint, breaking the 3:1 splitter default).
         self._status_label.setWordWrap(True)
@@ -653,7 +904,8 @@ class GeometryPanel(QWidget):
         self.canvas.changed.connect(self.refresh)
         self.canvas.changed.connect(self._refresh_points_table)
         self.canvas.readout.connect(self._status_label.setText)
-        for spin in (self._thickness, self._cover_bottom, self._cover_top):
+        for spin in (self._thickness, self._cover_bottom, self._cover_top,
+                     self._slope_run):
             spin.valueChanged.connect(self._on_param_changed)
 
     # ------------------------------------------------------------- model
@@ -667,18 +919,24 @@ class GeometryPanel(QWidget):
             thickness_m=mm_to_m(self._thickness.value()),
             cover_bottom_m=mm_to_m(self._cover_bottom.value()),
             cover_top_m=mm_to_m(self._cover_top.value()),
+            slope_run_m=(mm_to_m(self._slope_run.value())
+                         if self._slope_run.value() > 0.0 else None),
         )
 
     def set_slab(self, slab: Slab) -> None:
         self._thickness.blockSignals(True)
         self._cover_bottom.blockSignals(True)
         self._cover_top.blockSignals(True)
+        self._slope_run.blockSignals(True)
         self._thickness.setValue(m_to_mm(slab.thickness_m))
         self._cover_bottom.setValue(m_to_mm(slab.cover_bottom_m))
         self._cover_top.setValue(m_to_mm(slab.cover_top_m))
+        self._slope_run.setValue(m_to_mm(slab.slope_run_m or 0.0))
         self._thickness.blockSignals(False)
         self._cover_bottom.blockSignals(False)
         self._cover_top.blockSignals(False)
+        self._slope_run.blockSignals(False)
+        self.canvas.slope_run_m = m_to_mm(slab.slope_run_m or 0.0)
         self.canvas.set_points(slab.points_m)
 
     def refresh(self) -> None:
@@ -708,7 +966,20 @@ class GeometryPanel(QWidget):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.canvas.append_vertex(dialog.values_m())
 
+    def _on_circle_toggled(self, on: bool) -> None:
+        self.canvas.circle_mode = on
+        if not on:
+            self.canvas.cancel_circle()
+
+    def _insert_template(self) -> None:
+        dialog = TemplateDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.canvas.set_points(dialog.points_m())
+            self.canvas.fit_view()
+
     def _on_param_changed(self) -> None:
+        self.canvas.slope_run_m = mm_to_m(self._slope_run.value())
+        self.canvas.viewport().update()
         self.refresh()
 
 

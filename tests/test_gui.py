@@ -6,6 +6,7 @@ pixel-based hit radius (10 px = 0.5 m at this scale) and half a grid cell.
 """
 from __future__ import annotations
 
+import math
 import os
 import time
 
@@ -19,15 +20,18 @@ from PySide6.QtWidgets import QApplication, QComboBox, QSplitter, QTabWidget
 from calc import calculate_bars
 from cli import case1_inputs
 from geometry_view import (
+    GRID_M,
     ZOOM_MAX,
     ZOOM_MIN,
     ZOOM_STEP,
     GeometryCanvas,
     GeometryPanel,
+    circle_points,
     snap,
+    template_points,
 )
 from main_window import MainWindow
-from model import Mesh
+from model import Mesh, Slab
 from reinf_view import ReinforcementPanel
 
 
@@ -655,3 +659,116 @@ def test_mesh_rows_collapsible(qapp) -> None:
     assert panel.meshes[0].layer_side == meshes[0].layer_side
     assert panel.meshes[0].cover_m == meshes[0].cover_m
     assert panel.meshes[0].layer_index == meshes[0].layer_index
+
+
+# ------------------------------------------------------ footing templates
+
+def test_template_points_shapes() -> None:
+    """Template outlines match the reference diagram shapes, centred on the
+    origin and CCW."""
+    square = template_points("Square", {"b": 2.0})
+    assert square == [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+    circle = template_points("Circle", {"d": 2.0})
+    assert len(circle) >= 24
+    assert all(abs(math.hypot(x, y) - 1.0) < 1e-9 for x, y in circle)
+    triangle = template_points("Triangle", {"b": 2.0, "l": 2.0})
+    assert triangle == [(-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)]
+    trapezoid = template_points("Trapezoid", {"b": 1.0, "B": 2.0, "l": 2.0})
+    assert trapezoid == [(-1.0, -1.0), (1.0, -1.0), (0.5, 1.0), (-0.5, 1.0)]
+
+
+def test_circle_points_chords_stay_on_grid() -> None:
+    pts = circle_points(0.0, 0.0, 1.0)
+    assert len(pts) >= 24
+    n = len(pts)
+    segs = [math.hypot(pts[(i + 1) % n][0] - p[0], pts[(i + 1) % n][1] - p[1])
+            for i, p in enumerate(pts)]
+    assert max(segs) <= GRID_M + 1e-9
+
+
+# ------------------------------------------------------------- circle tool
+
+def test_circle_tool_click_places_polygon(qapp) -> None:
+    canvas = _canvas_with_points([])
+    canvas.circle_mode = True
+    centre = _view_point(canvas, 2.0, 2.0)
+    canvas.mousePressEvent(_click_event(centre, QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.LeftButton))
+    assert canvas._circle_centre is not None
+    edge = _view_point(canvas, 3.0, 2.0)          # radius 1.0 m
+    canvas.mouseMoveEvent(_click_event(edge, QEvent.Type.MouseMove,
+                                       Qt.MouseButton.NoButton))
+    canvas.mouseReleaseEvent(_click_event(edge, QEvent.Type.MouseButtonRelease,
+                                          Qt.MouseButton.LeftButton))
+    pts = canvas.points_m
+    assert len(pts) >= 24
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    assert abs((max(xs) + min(xs)) / 2.0 - 2.0) < 0.05
+    assert abs((max(ys) + min(ys)) / 2.0 - 2.0) < 0.05
+    assert abs(max(xs) - min(xs) - 2.0) < 0.05
+    assert canvas.undo() and canvas.points_m == []
+
+
+def test_circle_tool_typed_radius(qapp) -> None:
+    canvas = _canvas_with_points([])
+    canvas.circle_mode = True
+    centre = _view_point(canvas, 1.0, 1.0)
+    canvas.mousePressEvent(_click_event(centre, QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.LeftButton))
+    for digit in "150":
+        canvas.keyPressEvent(_key_event(Qt.Key(ord(digit))))
+    canvas.keyPressEvent(_key_event(Qt.Key.Key_Return))
+    pts = canvas.points_m
+    assert pts
+    radius = max(math.hypot(x - 1.0, y - 1.0) for x, y in pts)
+    assert abs(radius - 0.15) < 1e-6
+
+
+def test_circle_tool_esc_cancels(qapp) -> None:
+    canvas = _canvas_with_points([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)])
+    canvas.circle_mode = True
+    vp = _view_point(canvas, 2.0, 2.0)
+    canvas.mousePressEvent(_click_event(vp, QEvent.Type.MouseButtonPress,
+                                        Qt.MouseButton.LeftButton))
+    assert canvas._circle_centre is not None
+    canvas.keyPressEvent(_key_event(Qt.Key.Key_Escape))
+    assert canvas._circle_centre is None
+    assert canvas.points_m == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
+
+
+# ---------------------------------------------------------- slope overlay
+
+def _yellow_count(img: QImage) -> int:
+    def yellow(c: QColor) -> bool:
+        return c.red() > 200 and c.green() > 200 and c.blue() < 100
+
+    return sum(
+        1
+        for x in range(img.width())
+        for y in range(img.height())
+        if yellow(QColor(img.pixel(x, y)))
+    )
+
+
+def test_slope_lines_render_yellow(qapp) -> None:
+    canvas = _canvas_with_points([(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)])
+    canvas.fit_view()
+    assert _yellow_count(_render(canvas)) == 0      # flat slab: no slope lines
+    canvas.slope_run_m = 0.6
+    assert _yellow_count(_render(canvas)) > 0       # sloped: dashed corner lines
+
+
+# ------------------------------------------------------- panel slope param
+
+def test_panel_slope_run_roundtrip(qapp) -> None:
+    panel = GeometryPanel()
+    panel.canvas.set_points([(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)])
+    panel._slope_run.setValue(400.0)
+    slab = panel.get_slab()
+    assert slab.slope_run_m == pytest.approx(0.4)
+    flat = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.15, cover_bottom_m=0.025, cover_top_m=0.025)
+    panel.set_slab(flat)
+    assert panel._slope_run.value() == 0.0
+    assert panel.canvas.slope_run_m == 0.0

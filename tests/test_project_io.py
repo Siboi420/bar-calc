@@ -35,6 +35,7 @@ def test_round_trip_preserves_every_field(tmp_path: Path) -> None:
     assert loaded_slab.thickness_m == pytest.approx(slab.thickness_m)
     assert loaded_slab.cover_bottom_m == pytest.approx(slab.cover_bottom_m)
     assert loaded_slab.cover_top_m == pytest.approx(slab.cover_top_m)
+    assert loaded_slab.slope_run_m is None
     assert len(loaded_meshes) == len(meshes)
     for original, restored in zip(meshes, loaded_meshes, strict=True):
         assert restored.direction == original.direction
@@ -71,6 +72,34 @@ def test_v1_files_load_with_n_bars_none(tmp_path: Path) -> None:
     assert meshes[0].hook_length_m is None
     assert meshes[0].bend2_angle_deg is None
     assert meshes[0].bend2_length_m is None
+
+
+def test_round_trip_preserves_slope_run(tmp_path: Path) -> None:
+    """v5 saves Slab.slope_run_m; a sloped footing survives save/load."""
+    slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
+                slope_run_m=0.4)
+    path = tmp_path / "sloped.json"
+    save_project(str(path), slab, [])
+    loaded_slab, loaded_meshes = load_project(str(path))
+    assert loaded_slab.slope_run_m == pytest.approx(0.4)
+    assert loaded_meshes == []
+
+
+def test_v4_files_load_with_slope_run_none(tmp_path: Path) -> None:
+    """Version-4 files (no slope_run_m key) still load; slope_run_m=None."""
+    payload = {
+        "version": 4,
+        "slab": {"points_m": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]],
+                 "thickness_m": 0.15,
+                 "cover_bottom_m": 0.025, "cover_top_m": 0.025},
+        "meshes": [],
+    }
+    path = tmp_path / "v4.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    slab, meshes = load_project(str(path))
+    assert slab.slope_run_m is None
+    assert meshes == []
 
 
 def test_missing_file_raises_runtime_error(tmp_path: Path) -> None:
