@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 89 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 92 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -26,7 +26,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 |------|------|
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
-| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces; `inset_polygon` mitre-insets the top face for sloped slabs; slope-wrapped top mesh — top bars run down the sloped face to the base outline, legs counted in plan/cutting length) |
+| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces; `inset_polygon` mitre-insets the top face for sloped slabs; slope-wrapped top mesh — top bars run down the sloped face to the base outline, legs counted in plan/cutting length; slope CONTOUR bars — every top mesh grows plain bars parallel to the base edge on its two termination faces, rows distributed along the sloped face with exact perpendicular cover) |
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params + shape Template dialog (square/circle/trapezoid/triangle) + Circle tool + Slope run / Slope start spins; parameter edits (thickness, covers, slopes) emit `canvas.changed` so Results and the 3D viewport refresh on every geometry update; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
 | reinf_view.py | Reinforcement tab: bar library + collapsible mesh list (QTreeWidget, no table grid: a collapsed mesh row shows only its mesh ID/number; expanding lists every variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps, Colour — one per line as labelled combos/edits/a swatch button on the detail child, collapsed by default; the widget maps are stored on the detail item via `Qt.ItemDataRole.UserRole`); Spacing / No. bars modes, custom hook + bend 2 lengths, per-mesh colour |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
@@ -141,6 +141,20 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   Wrapped plain bars draw as 3 cells, hooked as 5
   (`test_wrapped_bars_render_expected_cells`); leg ends land on the base
   outline (`test_slope_wrap_legs_land_on_base_outline`, L-shaped outline).
+- Slope contour bars (`calc._slope_contour_bars`): every top mesh on a sloped
+  slab also grows bars ON the sloped face, so the slope carries a full grid
+  (wrap legs + contour rows). Rows are distributed along the sloped face
+  (top-face edge → toe) with the same centred `_bar_positions` convention
+  (count mode honoured); row s sits at z = thickness − s·Δt and its
+  cross-section is `inset_polygon(base, run·(1−s) + cover·L_face/Δt)` — the
+  horizontal cover offset is the exact perpendicular→horizontal conversion,
+  so the true perpendicular cover to the inclined face equals the mesh cover.
+  Each row's bar is the extreme boundary edge on the mesh's two termination
+  faces (X mesh → Y-running bars on the x=min/x=max faces, cut just inside
+  the extreme x). Plain 2-point bars: no hooks, extensions or laps; they share
+  the parent `mesh_index` (mesh colour + subtotal) and form separate schedule
+  marks by their distinct lengths. `slope_start_m` shortens the face (Δt) and
+  the row span. Bottom meshes get none. Asserted by `test_slope_contour_*`.
 - 3D sloped prism: `view_3d.build_slab_mesh` earcuts the inset polygon for the
   top cap; cell-count invariant `2*len(tris) + len(points)` still holds
   (`test_slab_prism_sloped`).

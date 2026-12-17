@@ -18,7 +18,9 @@ Pipeline per mesh:
   6. Slope wrap: on a sloped slab (slope_run_m set) every top-layer bar
      continues past the reduced top face DOWN the sloped face to the bottom
      of the slope (base outline); the two leg lengths count in plan and
-     cutting length and the 3D polyline bends down the slope.
+     cutting length and the 3D polyline bends down the slope. The top mesh
+     also grows contour bars ON the sloped face (parallel to the base edge,
+     one row per mesh position), so the slope carries a full bar grid.
 
 Each instance also carries a 3D drawing polyline (extensions and hook legs
 included) used by the 3D viewer; extensions/hooks do not change lengths,
@@ -123,6 +125,64 @@ def _offset_polygon(slab: Slab, mesh: Mesh) -> Polygon:
             f"Offset with cover {_mesh_cover_m(slab, mesh):.3f} m consumes the whole slab; "
             "reduce cover or check polygon size")
     return offset
+
+
+def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInstance]:
+    """Contour bars on the sloped face, parallel to the base edge.
+
+    One row per mesh position (the same centred distribution as the mesh,
+    measured along the slope face from the top-face edge to the toe); the
+    cross-section of row s is the base outline mitre-inset by
+    run*(1-s) + cover*L/delta_t, so the true perpendicular cover to the
+    inclined face equals the mesh cover exactly. The bar of a row is the
+    extreme boundary edge on the parent mesh's two termination faces (an X
+    mesh: the x=min/x=max edges, running in Y). Plain straight bars: no
+    hooks, extensions or laps.
+    """
+    run_m = cast(float, slab.slope_run_m)
+    delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
+    face_len_m = math.hypot(run_m, delta_t)
+    cover_m = _mesh_cover_m(slab, mesh)
+    db_m = mm_to_m(mesh.bar_type.diameter_mm)
+    # Perpendicular cover -> horizontal offset (exact for the inclined face).
+    cover_h_m = cover_m * face_len_m / delta_t
+
+    contour_dir = "Y" if mesh.direction == "X" else "X"
+    tol_m = 1e-9  # cut just inside the extreme x so the chord is the full edge
+    instances: list[BarInstance] = []
+    for dist_m in _bar_positions(0.0, face_len_m, db_m,
+                                 mesh.spacing_m, mesh.n_bars):
+        s = dist_m / face_len_m
+        inset_m = run_m * (1.0 - s) + cover_h_m
+        try:
+            ring = inset_polygon(slab.points_m, inset_m)
+        except ValueError:
+            continue  # this row's cross-section collapses on this outline
+        poly = Polygon(ring)
+        minx, miny, maxx, maxy = poly.bounds
+        for x_line in (minx + tol_m, maxx - tol_m):
+            hit = poly.intersection(LineString([(x_line, miny - 1.0),
+                                                (x_line, maxy + 1.0)]))
+            for part in _iter_line_strings(hit):
+                coords = list(part.coords)
+                (x0, y0), (x1, y1) = coords[0], coords[-1]
+                length_m = math.hypot(x1 - x0, y1 - y0)
+                if length_m < _EPS_LENGTH_M:
+                    continue  # degenerate contact, not a bar
+                z_m = slab.thickness_m - s * delta_t
+                instances.append(BarInstance(
+                    mark="",  # filled after schedule grouping
+                    mesh_index=mesh_index,
+                    direction=contour_dir,
+                    bar_type=mesh.bar_type,
+                    centreline_m=((x0, y0), (x1, y1)),
+                    polyline_m=((x0, y0, z_m), (x1, y1, z_m)),
+                    z_m=z_m,
+                    plan_length_m=length_m,
+                    cutting_length_m=length_m,
+                    weight_kg=length_m * mesh.bar_type.unit_mass,
+                ))
+    return instances
 
 
 def _bar_positions(axis_min_m: float, axis_max_m: float, db_m: float,
@@ -438,6 +498,15 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
                 ))
                 mesh_length_m += cut_len_m
                 mesh_weight_kg += weight_kg
+                mesh_bar_count += 1
+
+        # Contour bars on the sloped face: down-slope legs + contour rows
+        # give the slope a full bar grid (top meshes only).
+        if slab.slope_run_m and mesh.layer_side == "top":
+            for inst in _slope_contour_bars(slab, mesh, mesh_index):
+                instances.append(inst)
+                mesh_length_m += inst.cutting_length_m
+                mesh_weight_kg += inst.weight_kg
                 mesh_bar_count += 1
 
         subtotals.append(MeshSubtotal(mesh_index, mesh_bar_count, mesh_length_m,
