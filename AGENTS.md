@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 92 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 93 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -30,7 +30,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params + shape Template dialog (square/circle/trapezoid/triangle) + Circle tool + Slope run / Slope start spins; parameter edits (thickness, covers, slopes) emit `canvas.changed` so Results and the 3D viewport refresh on every geometry update; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
 | reinf_view.py | Reinforcement tab: bar library + collapsible mesh list (QTreeWidget, no table grid: a collapsed mesh row shows only its mesh ID/number; expanding lists every variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps, Colour — one per line as labelled combos/edits/a swatch button on the detail child, collapsed by default; the widget maps are stored on the detail item via `Qt.ItemDataRole.UserRole`); Spacing / No. bars modes, custom hook + bend 2 lengths, per-mesh colour |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
-| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view; sloped prisms — inset top cap + sloped wall quads; `slope_start_m` adds a vertical wall band under the sloped one; black background + green feature edges + opaque ground shadow plane — `_setup_rendering` reinstalls lights/shadows after every `clear()`) |
+| view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view; sloped prisms — inset top cap + sloped wall quads; `slope_start_m` adds a vertical wall band under the sloped one; black background + green feature edges + sun + headlight lights — NO shadow pass and no ground plane (removed: fixes VTK shader errors and restores slab opacity); `_setup_rendering` reinstalls the lights after every `clear()`) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
 | project_io.py | JSON save/load (SI units, PROJECT_VERSION = 7; older versions load with the new fields = None) |
 | export.py | CSV/XLSX writers (openpyxl) |

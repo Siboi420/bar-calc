@@ -15,7 +15,6 @@ from calc import calculate_bars
 from cli import case1_inputs
 from model import BarType, Mesh, Slab
 from view_3d import (
-    GROUND_Z_M,
     Scene3D,
     _feature_edges,
     build_bar_lines,
@@ -228,23 +227,28 @@ def test_feature_edges_extract_slab_edges():
 
 def test_wrapped_bars_render_expected_cells():
     """Slope-wrapped top bars bend the drawing polyline: a plain wrapped bar
-    renders as 3 two-point cells, a hooked one as 5."""
+    renders as 3 two-point cells, a hooked one as 5. Contour bars (plain
+    2-point polylines) are excluded."""
     slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
                 thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
                 slope_run_m=0.6)
     d10 = BarType(name="D10", diameter_mm=10.0)
     plain = calculate_bars(slab, [Mesh(direction="X", bar_type=d10,
                                        spacing_m=0.150, layer_side="top")])
-    assert build_bar_lines(plain.instances).n_cells == 3 * len(plain.instances)
+    wrapped = [i for i in plain.instances if len(i.polyline_m) > 2]
+    assert len(wrapped) > 0
+    assert build_bar_lines(wrapped).n_cells == 3 * len(wrapped)
     hooked = calculate_bars(slab, [Mesh(direction="X", bar_type=d10,
                                         spacing_m=0.150, layer_side="top",
                                         hook_angle_deg=135)])
-    assert build_bar_lines(hooked.instances).n_cells == 5 * len(hooked.instances)
+    wrapped_h = [i for i in hooked.instances if len(i.polyline_m) > 2]
+    assert len(wrapped_h) > 0
+    assert build_bar_lines(wrapped_h).n_cells == 5 * len(wrapped_h)
 
 
 def test_scene3d_rendering_setup(qapp) -> None:
-    """Black background, sun + fill lights, shadow pass, opaque ground plane
-    and green edge overlay; the lights survive a scene rebuild."""
+    """Black background, sun + fill lights and the green edge overlay; no
+    shadow pass and no ground plane; the lights survive a scene rebuild."""
     slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
                 thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
                 slope_run_m=0.6)
@@ -255,19 +259,30 @@ def test_scene3d_rendering_setup(qapp) -> None:
     scene.set_scene(slab, [mesh], result)
     renderer = scene.interactor.renderer
     assert renderer.GetBackground() == (0.0, 0.0, 0.0)
-    assert len(renderer.lights) == 2  # sun (shadow caster) + headlight fill
-    assert renderer._render_passes._shadow_map_pass is not None
-    # Opaque ground plane below the slab: larger than the footprint.
-    assert scene._ground_actor is not None
-    xmin, xmax, ymin, ymax, zmin, zmax = scene._ground_actor.bounds
-    assert abs(zmin - GROUND_Z_M) < 1e-9 and abs(zmax - GROUND_Z_M) < 1e-9
-    assert xmax - xmin > 6.0 and ymax - ymin > 4.0
+    assert len(renderer.lights) == 2  # sun + headlight fill
+    assert renderer._render_passes._shadow_map_pass is None
+    # No ground plane under the slab.
+    assert getattr(scene, "_ground_actor", None) is None
     # Green edge overlay (EDGE_COLOR #00ff00).
     assert scene._edge_actor is not None
     assert np.allclose(scene._edge_actor.prop.color.float_rgb, (0.0, 1.0, 0.0))
     # Lights are stripped by clear(): the rebuild reinstalls them.
     scene.set_scene(slab, [mesh], result)
     assert len(renderer.lights) == 2
-    assert renderer._render_passes._shadow_map_pass is not None
+    assert renderer._render_passes._shadow_map_pass is None
     scene.clear_scene()
-    assert scene._ground_actor is None and scene._edge_actor is None
+    assert scene._edge_actor is None
+
+
+def test_scene3d_opacity_slider_drives_slab_prop(qapp) -> None:
+    """The slab opacity slider drives the slab actor's VTK opacity."""
+    slab, meshes = case1_inputs()
+    result = calculate_bars(slab, meshes)
+    scene = Scene3D()
+    scene.set_scene(slab, meshes, result)
+    assert scene._slab_actor is not None
+    scene._opacity_slider.setValue(80)
+    assert abs(scene._slab_actor.prop.opacity - 0.8) < 1e-9
+    scene._opacity_slider.setValue(25)
+    assert abs(scene._slab_actor.prop.opacity - 0.25) < 1e-9
+    scene.clear_scene()
