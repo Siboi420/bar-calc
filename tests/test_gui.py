@@ -824,3 +824,30 @@ def test_add_mesh_row_gets_palette_colour(qapp) -> None:
     from reinf_view import MESH_PALETTE
     assert widget.text() in MESH_PALETTE
     assert panel.meshes[0].colour == widget.text()
+
+
+def test_wayland_log_rule_suppresses_egl_spam() -> None:
+    """The nvidia-open eglSwapBuffers spam is silenced by main_window's
+    bare-category logging rule; the "*.area" form does NOT match the bare
+    category (the original bug — verified behaviourally below on a fresh
+    probe category, since disabled state is sticky across rule changes)."""
+    import inspect
+
+    from PySide6.QtCore import QLoggingCategory, QtMsgType
+
+    import main_window
+
+    src = inspect.getsource(main_window)
+    assert "QT_LOGGING_RULES" in src
+    assert "qt.qpa.wayland=false" in src
+
+    probe = "qt.testrules.probe"
+    # The QLoggingCategory stub declares bytes, but the runtime needs str.
+    # "*.area" form: does not match the bare category -> stays enabled.
+    QLoggingCategory.setFilterRules(probe + ".*=false")
+    assert QLoggingCategory(probe).isEnabled(  # type: ignore[arg-type]
+        QtMsgType.QtWarningMsg)
+    # Bare form: matches -> disabled (this is what main_window installs).
+    QLoggingCategory.setFilterRules(probe + "=false")
+    assert not QLoggingCategory(probe).isEnabled(  # type: ignore[arg-type]
+        QtMsgType.QtWarningMsg)

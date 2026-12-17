@@ -6,10 +6,12 @@ import os
 import sys
 from pathlib import Path
 
-# NVIDIA + Wayland: Qt's wayland backend intermittently fails eglSwapBuffers
-# (EGL_BAD_ALLOC 0x3003 spam, KDE bko#480800) while rendering stays correct.
-# Quiet that known-noise category; the window renders fine either way.
-os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.wayland.*=false")
+# NVIDIA open kernel module + Wayland: Qt's wayland backend intermittently
+# fails eglSwapBuffers (EGL_BAD_ALLOC spam, KDE bko#480800 / NVIDIA #784)
+# while rendering stays correct. Silence that category; rendering is fine
+# either way. Bare-category rule on purpose: "qt.qpa.wayland.*=false" does
+# NOT match the bare category (verified), so it would not suppress this.
+os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.wayland=false")
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (

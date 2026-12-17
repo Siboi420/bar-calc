@@ -12,8 +12,10 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   kernel module (620.x) + Wayland spams `eglSwapBuffers failed with
   0x3003` (known driver-side issue, KDE bko#480800 / NVIDIA #784) while
   rendering stays correct — main_window.py silences that category via
-  `QT_LOGGING_RULES=qt.qpa.wayland.*=false` (setdefault; an explicit env
-  value wins). `QT_QPA_PLATFORM=xcb` also works if Wayland misbehaves.
+  `QT_LOGGING_RULES=qt.qpa.wayland=false` (setdefault; an explicit env
+  value wins; note the bare-category rule — `qt.qpa.wayland.*=false`
+  does NOT match the bare category). `QT_QPA_PLATFORM=xcb` also works
+  if Wayland misbehaves.
 - IFC import sample: `samples/slab.ifc` (used by tests/test_calc.py)
 
 ## How to verify
