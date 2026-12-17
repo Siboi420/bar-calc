@@ -6,15 +6,20 @@ propagate to every mesh row.
 
 The mesh list is a collapsible tree: each top-level entry shows only its
 ID/number; expanding it lists every variable (Direction, Bar, Mode,
-Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps) one per line as
-labelled widgets — no table grid. The widgets live on the detail child
-row, collapsed by default; the calculation reads values back from them.
+Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps, Colour) one per
+line as labelled widgets — no table grid. The widgets live on the detail
+child row, collapsed by default; the calculation reads values back from
+them. The Colour row is a swatch button: each mesh carries its own colour
+(independent of the bar size); empty/None falls back to the bar colour.
 """
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QColorDialog,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -34,9 +39,19 @@ from units import m_to_mm, mm_to_m
 LIBRARY_COLUMNS = ["Name", "Diameter (mm)", "Unit mass kg/m (blank = auto)", "Colour"]
 MESH_COLUMNS = ["Direction", "Bar", "Mode", "Spacing (mm) / No. bars", "Cover (mm)",
                 "Side", "Layer", "Hook (deg)", "Hook len (mm)",
-                "Bend 2 (deg)", "Bend 2 len (mm)", "Extend (mm)", "Laps"]
+                "Bend 2 (deg)", "Bend 2 len (mm)", "Extend (mm)", "Laps", "Colour"]
+MESH_COLOUR_COL = 13  # detail row index of the per-mesh colour swatch button
+# Starting colours for newly added mesh rows (deliberately different from
+# the bar-size palette so meshes stay distinguishable at any bar size).
+MESH_PALETTE = ["#e41a1c", "#4daf4a", "#984ea3", "#ff7f00",
+                "#377eb8", "#a65628", "#f781bf", "#999999"]
 MODE_SPACING = "Spacing"
 MODE_COUNT = "No. bars"
+
+
+def _set_colour_swatch(button: QPushButton, hex_colour: str) -> None:
+    button.setStyleSheet(
+        f"background-color: {hex_colour}; color: #000000; font-weight: bold;")
 
 
 def _opt_float(text: str) -> float | None:
@@ -51,19 +66,20 @@ def _mesh_item(table: QTreeWidget, row: int) -> QTreeWidgetItem | None:
 
 def _mesh_data(
     table: QTreeWidget, row: int
-) -> tuple[dict[int, QComboBox], dict[int, QLineEdit]] | None:
-    """``(combos, edits)`` widget maps of mesh row ``row`` — every variable
-    of the row is a widget stored on the detail child; None when out of
-    range."""
+) -> tuple[dict[int, QComboBox], dict[int, QLineEdit],
+           dict[int, QPushButton]] | None:
+    """``(combos, edits, colour_buttons)`` widget maps of mesh row ``row`` —
+    every variable of the row is a widget stored on the detail child;
+    None when out of range."""
     parent = _mesh_item(table, row)
     child = parent.child(0) if parent is not None and parent.childCount() else None
     if child is None:
         return None
     data = child.data(0, Qt.ItemDataRole.UserRole)
-    if not isinstance(data, tuple) or len(data) != 2:
+    if not isinstance(data, tuple) or len(data) != 3:
         return None
-    combos, edits = data
-    return combos, edits
+    combos, edits, colour_buttons = data
+    return combos, edits, colour_buttons
 
 
 class ReinforcementPanel(QWidget):
@@ -180,7 +196,7 @@ class ReinforcementPanel(QWidget):
             data = _mesh_data(self._mesh_table, row)
             if data is None:
                 continue
-            combos, edits = data
+            combos, edits, colour_buttons = data
             bar_index = combos[1].currentData()
             if bar_index is None or bar_index >= len(self._library):
                 raise ValueError(f"Row {row + 1}: no valid bar selected.")
@@ -210,6 +226,7 @@ class ReinforcementPanel(QWidget):
                 bend2_length_m=None if bend2_len_mm is None else mm_to_m(bend2_len_mm),
                 extend_into_support_m=mm_to_m(extend_mm),
                 lap=laps,
+                colour=colour_buttons[MESH_COLOUR_COL].text(),
             ))
         return meshes
 
@@ -219,8 +236,10 @@ class ReinforcementPanel(QWidget):
         self.preview()
 
     def _add_mesh_row(self) -> None:
+        palette = MESH_PALETTE[
+            self._mesh_table.topLevelItemCount() % len(MESH_PALETTE)]
         self._append_mesh_row(Mesh(direction="X", bar_type=self._library[0],
-                                   spacing_m=mm_to_m(150.0)))
+                                   spacing_m=mm_to_m(150.0), colour=palette))
 
     def _current_mesh_row(self) -> int:
         """Top-level row index of the current selection (-1 when none);
@@ -273,6 +292,7 @@ class ReinforcementPanel(QWidget):
         # Every variable is listed one per line under the ID row — no table.
         combos: dict[int, QComboBox] = {}
         edits: dict[int, QLineEdit] = {}
+        colour_buttons: dict[int, QPushButton] = {}
         container = QWidget()
         layout = QVBoxLayout(container)
         layout.setContentsMargins(8, 2, 2, 2)
@@ -280,10 +300,13 @@ class ReinforcementPanel(QWidget):
         for col, label in enumerate(MESH_COLUMNS):
             row_layout = QHBoxLayout()
             row_layout.addWidget(QLabel(f"{label}:"))
-            widget: QComboBox | QLineEdit
+            widget: QComboBox | QLineEdit | QPushButton
             if col in (0, 1, 2, 5):
                 widget = QComboBox()
                 combos[col] = widget
+            elif col == MESH_COLOUR_COL:
+                widget = QPushButton()
+                colour_buttons[col] = widget
             else:
                 widget = QLineEdit()
                 edits[col] = widget
@@ -326,15 +349,30 @@ class ReinforcementPanel(QWidget):
         edits[10].setText(bend2_len)
         edits[11].setText(f"{m_to_mm(mesh.extend_into_support_m):g}")
         edits[12].setText(str(mesh.lap))
+        colour_btn = colour_buttons[MESH_COLOUR_COL]
+        colour_btn.setText(mesh.colour or mesh.bar_type.colour)
+        _set_colour_swatch(colour_btn, colour_btn.text())
+        colour_btn.clicked.connect(lambda: self._pick_colour(colour_btn))
         # Wire previews after the values are set so nothing fires early.
         for widget in combos.values():
             widget.currentIndexChanged.connect(lambda _: self.preview())
         for widget in edits.values():
             widget.textChanged.connect(lambda _: self.preview())
 
-        detail.setData(0, Qt.ItemDataRole.UserRole, (combos, edits))
+        detail.setData(0, Qt.ItemDataRole.UserRole, (combos, edits, colour_buttons))
         self._mesh_table.setItemWidget(detail, 0, container)
         self._updating = False
+        self.preview()
+
+    def _pick_colour(self, button: QPushButton) -> None:
+        """Per-mesh colour picker: the mesh keeps its colour even when the
+        bar size changes (None falls back to the bar type colour)."""
+        dialog = QColorDialog(QColor(button.text()), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        hex_colour = dialog.selectedColor().name()
+        button.setText(hex_colour)
+        _set_colour_swatch(button, hex_colour)
         self.preview()
 
     def _refresh_mesh_bars(self) -> None:

@@ -994,7 +994,10 @@ class GeometryPanel(QWidget):
     def _on_param_changed(self) -> None:
         self.canvas.slope_run_m = mm_to_m(self._slope_run.value())
         self.canvas.viewport().update()
-        self.refresh()
+        # changed drives the panel refresh, the vertex table and the main
+        # window recalculation — so Results and the 3D viewport stay in sync
+        # with every parameter edit (slope run / slope start / covers).
+        self.canvas.changed.emit()
 
 
 if __name__ == "__main__":

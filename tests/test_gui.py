@@ -15,7 +15,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QWheelEvent
-from PySide6.QtWidgets import QApplication, QComboBox, QSplitter, QTabWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QPushButton,
+    QSplitter,
+    QTabWidget,
+)
 
 from calc import calculate_bars
 from cli import case1_inputs
@@ -495,13 +501,17 @@ def test_unzoomed_repaint_is_fast(qapp) -> None:
 
 def _mesh_cell_widget(panel: ReinforcementPanel, row: int, col: int):
     """The widget for mesh variable ``col`` — Direction/Bar/Mode/Side are
-    combos, the rest are text edits; all live on the collapsed detail child."""
+    combos, Colour is a swatch button, the rest are text edits; all live on
+    the collapsed detail child."""
     item = panel._mesh_table.topLevelItem(row)
     assert item is not None
     child = item.child(0)
     assert child is not None
-    combos, edits = child.data(0, Qt.ItemDataRole.UserRole)
-    return combos[col] if col in combos else edits[col]
+    combos, edits, colour_buttons = child.data(0, Qt.ItemDataRole.UserRole)
+    for mapping in (combos, edits, colour_buttons):
+        if col in mapping:
+            return mapping[col]
+    raise KeyError(col)
 
 def test_mesh_direction_side_are_dropdowns(qapp) -> None:
     panel = ReinforcementPanel()
@@ -579,7 +589,7 @@ def _cell(table, row: int, col: int) -> str:
     assert item is not None
     child = item.child(0)
     assert child is not None
-    _combos, edits = child.data(0, Qt.ItemDataRole.UserRole)
+    _combos, edits, _colours = child.data(0, Qt.ItemDataRole.UserRole)
     assert col in edits, f"column {col} is a combo, not a text edit"
     return edits[col].text()
 
@@ -787,3 +797,30 @@ def test_panel_slope_start_roundtrip(qapp) -> None:
                 thickness_m=0.15, cover_bottom_m=0.025, cover_top_m=0.025)
     panel.set_slab(flat)
     assert panel._slope_start.value() == 0.0
+
+
+def test_mesh_colour_roundtrip(qapp) -> None:
+    """Each mesh row carries its own colour button, independent of the bar
+    size; the parsed Mesh keeps the colour."""
+    panel = ReinforcementPanel()
+    slab, meshes = case1_inputs()
+    panel.set_slab(slab)
+    mesh = Mesh(direction="X", bar_type=meshes[0].bar_type, spacing_m=0.150,
+                colour="#ff0000")
+    panel.set_meshes([mesh])
+    widget = _mesh_cell_widget(panel, 0, 13)
+    assert isinstance(widget, QPushButton)
+    assert widget.text() == "#ff0000"
+    assert panel.meshes[0].colour == "#ff0000"
+
+
+def test_add_mesh_row_gets_palette_colour(qapp) -> None:
+    """New mesh rows start with a distinct palette colour, not the bar
+    library colour."""
+    panel = ReinforcementPanel()
+    panel._add_mesh_row()
+    widget = _mesh_cell_widget(panel, 0, 13)
+    assert isinstance(widget, QPushButton)
+    from reinf_view import MESH_PALETTE
+    assert widget.text() in MESH_PALETTE
+    assert panel.meshes[0].colour == widget.text()

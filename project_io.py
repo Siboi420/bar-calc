@@ -8,8 +8,8 @@ from pathlib import Path
 
 from model import BarType, Mesh, Slab
 
-PROJECT_VERSION = 6          # v6: Slab.slope_start_m; v1-v5 load with None
-SUPPORTED_VERSIONS = (1, 2, 3, 4, 5, 6)
+PROJECT_VERSION = 7          # v7: Mesh.colour; v1-v6 load with None
+SUPPORTED_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
 
 
 def save_project(path: str, slab: Slab, meshes: list[Mesh]) -> None:

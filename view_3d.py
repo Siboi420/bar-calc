@@ -1,7 +1,8 @@
 """3D tab: pyvista scene embedded in the Qt window.
 
 Slab is drawn as a translucent prism (earcut-triangulated caps + side walls);
-bars are tubes at true diameter coloured per bar type. Controls: per-mesh
+bars are tubes at true diameter coloured per mesh (Mesh.colour, falling
+back to the bar type colour). Controls: per-mesh
 show/hide checkboxes with legend, X/Y cut plane (verified clip semantics:
 pyvista's default invert keeps the side opposite the normal), slab opacity,
 a stationary XYZ orientation-axes reference, and a reset-view button.
@@ -248,7 +249,7 @@ class Scene3D(QWidget):
                 continue
             db_m = mm_to_m(mesh.bar_type.diameter_mm)
             source = _BarSource(mesh_index, build_bar_lines(instances),
-                                db_m / 2.0, mesh.bar_type.colour)
+                                db_m / 2.0, mesh.colour or mesh.bar_type.colour)
             tubed = cast(pv.PolyData, source.lines.tube(radius=source.radius_m, n_sides=8))
             source.actor = self.interactor.add_mesh(tubed, color=source.colour)
             self._bar_sources.append(source)
@@ -263,7 +264,7 @@ class Scene3D(QWidget):
             item = QListWidgetItem(
                 f"Mesh {mesh_index + 1} — {mesh.direction}, {mesh.bar_type.name}, "
                 f"{len(instances)} bars")
-            item.setBackground(QColor(mesh.bar_type.colour))
+            item.setBackground(QColor(mesh.colour or mesh.bar_type.colour))
             self._legend.addItem(item)
 
         self._apply_cut()

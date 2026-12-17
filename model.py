@@ -63,6 +63,7 @@ class Mesh:
     bend2_length_m: float | None = None # its leg length override (SI); None = angle formula
     extend_into_support_m: float = 0.0  # straight extension at each end
     lap: int = 0                        # number of extra laps per bar
+    colour: str | None = None           # UI/3D colour; None = inherit bar type colour
 
     def __post_init__(self) -> None:
         if self.direction not in ("X", "Y"):

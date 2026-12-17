@@ -199,3 +199,16 @@ def test_slab_prism_sloped_partial():
     assert abs(mid[:, 1].max() - mid[:, 1].min() - 4.0) < 1e-6
     top_pts = pts[np.isclose(pts[:, 2], 0.30)]
     assert abs(top_pts[:, 0].max() - top_pts[:, 0].min() - (6.0 - 2 * 0.6)) < 1e-6
+
+
+def test_set_scene_uses_mesh_colour(qapp) -> None:
+    """Scene3D colours bars per mesh colour, overriding the bar type
+    colour."""
+    slab, meshes = case1_inputs()
+    coloured = Mesh(direction="X", bar_type=meshes[0].bar_type,
+                    spacing_m=0.150, colour="#ff0000")
+    result = calculate_bars(slab, [coloured])
+    scene = Scene3D()
+    scene.set_scene(slab, [coloured], result)
+    assert scene._bar_sources[0].colour == "#ff0000"
+    scene.clear_scene()

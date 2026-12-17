@@ -16,7 +16,7 @@ def _sample_project() -> tuple[Slab, list[Mesh]]:
                 thickness_m=0.15, cover_bottom_m=0.025, cover_top_m=0.025)
     d10 = BarType(name="D10", diameter_mm=10.0)
     meshes = [
-        Mesh(direction="X", bar_type=d10, spacing_m=0.150),
+        Mesh(direction="X", bar_type=d10, spacing_m=0.150, colour="#ff0000"),
         Mesh(direction="Y", bar_type=BarType(name="D8", diameter_mm=8.0),
              spacing_m=0.200, layer_side="top", hook_angle_deg=135, lap=2, n_bars=30,
         hook_length_m=0.050, bend2_angle_deg=90, bend2_length_m=0.040),
@@ -49,6 +49,7 @@ def test_round_trip_preserves_every_field(tmp_path: Path) -> None:
         assert restored.hook_length_m == pytest.approx(original.hook_length_m)
         assert restored.bend2_angle_deg == original.bend2_angle_deg
         assert restored.bend2_length_m == pytest.approx(original.bend2_length_m)
+        assert restored.colour == original.colour
 
 
 def test_v1_files_load_with_n_bars_none(tmp_path: Path) -> None:

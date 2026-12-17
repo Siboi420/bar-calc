@@ -14,7 +14,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 ## How to verify
 
 - Tests (GUI runs offscreen, no display needed):
-  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 82 passed
+  `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` → currently 85 passed
 - Lint: `.venv/bin/ruff check .`
 - Acceptance numbers (Case-1: 6.0 × 4.0 m slab, t=150, covers 25, d10@150 both
   directions): **318.650 m / 196.46 kg**, area 24.00 m². These exact values are
@@ -27,12 +27,12 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
 | calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces; `inset_polygon` mitre-insets the top face for sloped slabs) |
-| geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params + shape Template dialog (square/circle/trapezoid/triangle) + Circle tool + Slope run / Slope start spins; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
-| reinf_view.py | Reinforcement tab: bar library + collapsible mesh list (QTreeWidget, no table grid: a collapsed mesh row shows only its mesh ID/number; expanding lists every variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps — one per line as labelled combos/edits on the detail child, collapsed by default; the widget maps are stored on the detail item via `Qt.ItemDataRole.UserRole`); Spacing / No. bars modes, custom hook + bend 2 lengths |
+| geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params + shape Template dialog (square/circle/trapezoid/triangle) + Circle tool + Slope run / Slope start spins; parameter edits (thickness, covers, slopes) emit `canvas.changed` so Results and the 3D viewport refresh on every geometry update; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
+| reinf_view.py | Reinforcement tab: bar library + collapsible mesh list (QTreeWidget, no table grid: a collapsed mesh row shows only its mesh ID/number; expanding lists every variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps, Colour — one per line as labelled combos/edits/a swatch button on the detail child, collapsed by default; the widget maps are stored on the detail item via `Qt.ItemDataRole.UserRole`); Spacing / No. bars modes, custom hook + bend 2 lengths, per-mesh colour |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
 | view_3d.py | 3D tab: pyvista scene in Qt (hooked bars drawn with bent legs; corner XYZ axes; reset view; sloped prisms — inset top cap + sloped wall quads; `slope_start_m` adds a vertical wall band under the sloped one) |
 | ifc_import.py | Read-only IfcSlab footprint recovery |
-| project_io.py | JSON save/load (SI units, PROJECT_VERSION = 6; older versions load with the new fields = None) |
+| project_io.py | JSON save/load (SI units, PROJECT_VERSION = 7; older versions load with the new fields = None) |
 | export.py | CSV/XLSX writers (openpyxl) |
 | main_window.py | QMainWindow: horizontal QSplitter — left QTabWidget (Geometry, 3D), right QTabWidget (Reinforcement, Results, ~1/4 of window width by default, stretch 3:1); File menu; 3D scene rebuild deferred until the 3D tab (in the LEFT panel) is shown — `_recalculate` checks `_left_tabs.currentWidget() is view_3d` |
 | cli.py | CLI entry + `case1_inputs()` shared with tests |
@@ -72,9 +72,10 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   polyline as consecutive two-point cells — the per-cell point duplication is
   what keeps `truncate_for_cut`'s pairing exact; don't "share" points across
   cells.
-- Project files: PROJECT_VERSION = 6. v2 adds `n_bars`, v3 `hook_length_m`,
-  v4 the `bend2_*` pair, v5 `slope_run_m`, v6 `slope_start_m`; older files
-  load with the new fields defaulting to None. `load_project` accepts every supported version.
+- Project files: PROJECT_VERSION = 7. v2 adds `n_bars`, v3 `hook_length_m`,
+  v4 the `bend2_*` pair, v5 `slope_run_m`, v6 `slope_start_m`, v7 `Mesh.colour`;
+  older files load with the new fields defaulting to None. `load_project`
+  accepts every supported version.
 - Custom hook length: the "Hook len (mm)" column (right of Hook (deg)) sets
   `Mesh.hook_length_m` — the straight leg per hooked end. It overrides the
   factor×db formula INCLUDING the 65 mm floor; the bend deduction still applies
@@ -90,7 +91,17 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - 3D lag: every `changed` signal marks the scene dirty (`_pending_scene`);
   `view_3d.set_scene` runs only when the 3D tab is already active or gets
   selected (`main_window._flush_scene`). Don't call `set_scene` directly from
-  `_recalculate` again — that rebuild on every edit was the lag cause.
+  `_recalculate` again — that rebuild on every edit was the lag cause. This
+  includes geometry PARAMETER edits (thickness/covers/slopes): `_on_param_changed`
+  emits `canvas.changed` (not just a panel refresh), so Results and the 3D
+  viewport update on every geometry change.
+- Per-mesh colour: each mesh row has a Colour swatch button (`Mesh.colour`,
+  hex string, v7) — independent of the bar size. The button initialises to
+  `mesh.colour or bar_type.colour`; the 3D actor and legend swatch use the
+  same fallback (`mesh.colour or mesh.bar_type.colour`). New rows get a
+  distinct colour from `MESH_PALETTE` (deliberately different from the bar
+  library palette). Parsing a row always yields an explicit colour string —
+  an old file's None becomes the bar colour on first save.
 - 3D orientation reference: `set_scene` adds a stationary (non-interactive)
   XYZ widget in the viewport corner via `interactor.add_axes(interactive=False)`
   after `interactor.clear()`; add_axes self-replaces a stale widget, so it is
