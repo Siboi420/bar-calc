@@ -5,6 +5,7 @@ Run from the project root with:  .venv/bin/python -m pytest
 from __future__ import annotations
 
 import itertools
+import math
 from pathlib import Path
 
 import pytest
@@ -371,7 +372,8 @@ def test_slab_slope_run_validation() -> None:
 
 def test_sloped_slab_top_reinforcement_on_reduced_face() -> None:
     """Sloped footing: the top face is the outline inset by slope_run_m, so
-    top-layer bars sit on the reduced outline at the top cover."""
+    top-layer bars sit on the reduced outline at the top cover and WRAP DOWN
+    the sloped face to the bottom of the slope."""
     slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
                 cover_bottom_m=0.05, cover_top_m=0.025, slope_run_m=0.6)
     d10 = BarType(name="D10", diameter_mm=10.0)
@@ -382,11 +384,26 @@ def test_sloped_slab_top_reinforcement_on_reduced_face() -> None:
         slab, [Mesh(direction="X", bar_type=d10, spacing_m=0.150,
                     layer_side="bottom")])
     # Top face x span = 6.0 - 2*(0.6 + 0.025) = 4.75 m; z = 0.30 - 0.025 - db/2.
+    # Each wrap leg runs from the top-face edge (x 0.625 / 5.375, z 0.27) down
+    # to the base outline at z 0: length hypot(0.625, 0.27) per end.
+    leg_m = math.hypot(0.625, 0.27)
+    base_boundary = Polygon(RECTANGLE_M).boundary
     for inst in top.instances:
-        assert abs(inst.plan_length_m - 4.75) < 1e-3
+        assert abs(inst.plan_length_m - (4.75 + 2.0 * leg_m)) < 1e-3
         assert abs(inst.z_m - 0.27) < 1e-9
-    # Bottom face keeps the full outline minus bottom cover: 6.0 - 2*0.05.
+        # The centreline stays the flat reduced-face segment; the wrap lives
+        # in the polyline only: leg ends on the base outline at the slope bottom.
+        assert abs(inst.centreline_m[0][0] - 0.625) < 1e-9
+        assert abs(inst.centreline_m[1][0] - 5.375) < 1e-9
+        poly = inst.polyline_m
+        assert len(poly) == 4  # plain wrap: [a, seg_start, seg_end, b]
+        for x, y, z in (poly[0], poly[-1]):
+            assert base_boundary.distance(Point(x, y)) < 1e-6
+            assert abs(z) < 1e-9
+    # Bottom face keeps the full outline minus bottom cover: 6.0 - 2*0.05,
+    # and bottom bars do not wrap.
     assert abs(bottom.instances[0].plan_length_m - 5.9) < 1e-9
+    assert len(bottom.instances[0].polyline_m) == 2
 
 
 def test_slab_slope_start_validation() -> None:
@@ -403,10 +420,11 @@ def test_slab_slope_start_validation() -> None:
              slope_run_m=0.1, slope_start_m=0.30)
 
 
-def test_slope_start_does_not_change_rebar() -> None:
-    """A straight bottom band changes the concrete shape only: both meshes
-    keep their faces (top on the inset outline, bottom on the full one),
-    so the cut lengths are identical to the full-depth slope."""
+def test_slope_start_wraps_to_slope_bottom() -> None:
+    """A straight bottom band changes the concrete shape only: the bottom mesh
+    is untouched and the top mesh keeps its reduced-face centrelines and z,
+    but the wrap legs now stop at the slope bottom (z = slope_start_m) instead
+    of the slab bottom, so the top lengths differ."""
     d10 = BarType(name="D10", diameter_mm=10.0)
     meshes = [Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="top"),
               Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="bottom")]
@@ -417,5 +435,47 @@ def test_slope_start_does_not_change_rebar() -> None:
     partial = calculate_bars(
         Slab(points_m=points, thickness_m=0.30, cover_bottom_m=0.05,
              cover_top_m=0.025, slope_run_m=0.6, slope_start_m=0.2), meshes)
-    assert partial.grand_total_length_m == pytest.approx(full.grand_total_length_m)
-    assert partial.grand_total_weight_kg == pytest.approx(full.grand_total_weight_kg)
+    # Bottom mesh: identical totals (it never wraps).
+    fb = [i for i in full.instances if i.mesh_index == 1]
+    pb = [i for i in partial.instances if i.mesh_index == 1]
+    assert sum(i.cutting_length_m for i in fb) == pytest.approx(
+        sum(i.cutting_length_m for i in pb))
+    # Top mesh: same centrelines and z; only the leg ends move (z 0 -> 0.2).
+    ft = [i for i in full.instances if i.mesh_index == 0]
+    pt = [i for i in partial.instances if i.mesh_index == 0]
+    assert len(ft) == len(pt)
+    for f, p in zip(ft, pt, strict=True):
+        assert f.centreline_m == p.centreline_m
+        assert f.z_m == pytest.approx(p.z_m)
+    # z = 0.30 - 0.025 - db/2 + db = 0.28: with a bottom mesh present the top
+    # mesh is layer 0, one db ABOVE the top cover line (shared layer numbering).
+    leg_full = math.hypot(0.625, 0.28)
+    leg_partial = math.hypot(0.625, 0.08)
+    assert sum(i.cutting_length_m for i in ft) == pytest.approx(
+        len(ft) * (4.75 + 2.0 * leg_full))
+    assert sum(i.cutting_length_m for i in pt) == pytest.approx(
+        len(pt) * (4.75 + 2.0 * leg_partial))
+    # Partial-slope legs end at the slope bottom (z = 0.2).
+    for p in pt:
+        assert abs(p.polyline_m[0][2] - 0.2) < 1e-9
+        assert abs(p.polyline_m[-1][2] - 0.2) < 1e-9
+
+
+def test_slope_wrap_legs_land_on_base_outline() -> None:
+    """Slope wrap on an L-shaped outline: every leg end of every top bar lands
+    on the base-outline boundary, at the bottom of the slope."""
+    points = [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (4.0, 2.0), (4.0, 4.0), (0.0, 4.0)]
+    slab = Slab(points_m=points, thickness_m=0.30, cover_bottom_m=0.05,
+                cover_top_m=0.025, slope_run_m=0.4)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    result = calculate_bars(
+        slab, [Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="top"),
+               Mesh(direction="Y", bar_type=d10, spacing_m=0.150, layer_side="top")])
+    boundary = Polygon(points).boundary
+    assert len(result.instances) > 0
+    for inst in result.instances:
+        poly = inst.polyline_m
+        assert len(poly) == 4  # plain wrap: [a, seg_start, seg_end, b]
+        for x, y, z in (poly[0], poly[-1]):
+            assert boundary.distance(Point(x, y)) < 1e-6
+            assert abs(z) < 1e-9  # slope bottom (no slope_start_m)
