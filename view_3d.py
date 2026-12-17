@@ -49,7 +49,9 @@ def earcut_triangles(points: list[tuple[float, float]]) -> tuple[np.ndarray, np.
 def build_slab_mesh(slab: Slab) -> pv.PolyData:
     """Closed prism: bottom + top caps triangulated, side walls as quads.
     On a sloped slab the top cap is the base outline mitre-inset by the
-    slope run, so the wall quads become the sloped faces."""
+    slope run, so the wall quads become the sloped faces. With
+    `slope_start_m` an extra ring at that height keeps the wall vertical
+    up to it (vertical band + sloped band)."""
     verts, tris = earcut_triangles(slab.points_m)
     n = len(verts)
     t = slab.thickness_m
@@ -58,19 +60,24 @@ def build_slab_mesh(slab: Slab) -> pv.PolyData:
             inset_polygon(slab.points_m, slab.slope_run_m))
     else:
         top_verts, top_tris = verts, tris
-    pts = np.vstack([
-        np.column_stack([verts, np.zeros(n)]),
-        np.column_stack([top_verts, np.full(n, t)]),
-    ])
+    rings = [np.column_stack([verts, np.zeros(n)])]
+    start_m = slab.slope_start_m or 0.0
+    if start_m > 0.0:
+        rings.append(np.column_stack([verts, np.full(n, start_m)]))
+    rings.append(np.column_stack([top_verts, np.full(n, t)]))
+    top_base = (len(rings) - 1) * n
     faces: list[int] = []
     for tri in tris:
         faces += [3, int(tri[0]), int(tri[1]), int(tri[2])]  # bottom cap
     for tri in top_tris:
-        faces += [3, n + int(tri[2]), n + int(tri[1]), n + int(tri[0])]  # top cap, reversed
-    for i in range(n):
-        j = (i + 1) % n
-        faces += [4, i, j, n + j, n + i]  # wall quad (sloped face when sloped)
-    return pv.PolyData(pts, faces=np.asarray(faces, dtype=np.int64))
+        faces += [3, top_base + int(tri[2]), top_base + int(tri[1]),
+                  top_base + int(tri[0])]  # top cap, reversed
+    for band in range(len(rings) - 1):
+        lo, hi = band * n, (band + 1) * n
+        for i in range(n):
+            j = (i + 1) % n
+            faces += [4, lo + i, lo + j, hi + j, hi + i]  # wall quad
+    return pv.PolyData(np.vstack(rings), faces=np.asarray(faces, dtype=np.int64))
 
 
 def build_bar_lines(instances: list[BarInstance]) -> pv.PolyData:

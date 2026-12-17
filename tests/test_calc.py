@@ -387,3 +387,35 @@ def test_sloped_slab_top_reinforcement_on_reduced_face() -> None:
         assert abs(inst.z_m - 0.27) < 1e-9
     # Bottom face keeps the full outline minus bottom cover: 6.0 - 2*0.05.
     assert abs(bottom.instances[0].plan_length_m - 5.9) < 1e-9
+
+
+def test_slab_slope_start_validation() -> None:
+    with pytest.raises(ValueError, match="slope_start_m must be >= 0"):
+        Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
+             cover_bottom_m=0.025, cover_top_m=0.025,
+             slope_run_m=0.1, slope_start_m=-0.1)
+    with pytest.raises(ValueError, match="requires slope_run_m"):
+        Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
+             cover_bottom_m=0.025, cover_top_m=0.025, slope_start_m=0.1)
+    with pytest.raises(ValueError, match="below thickness_m"):
+        Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
+             cover_bottom_m=0.025, cover_top_m=0.025,
+             slope_run_m=0.1, slope_start_m=0.30)
+
+
+def test_slope_start_does_not_change_rebar() -> None:
+    """A straight bottom band changes the concrete shape only: both meshes
+    keep their faces (top on the inset outline, bottom on the full one),
+    so the cut lengths are identical to the full-depth slope."""
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    meshes = [Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="top"),
+              Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="bottom")]
+    points = list(RECTANGLE_M)
+    full = calculate_bars(
+        Slab(points_m=points, thickness_m=0.30, cover_bottom_m=0.05,
+             cover_top_m=0.025, slope_run_m=0.6), meshes)
+    partial = calculate_bars(
+        Slab(points_m=points, thickness_m=0.30, cover_bottom_m=0.05,
+             cover_top_m=0.025, slope_run_m=0.6, slope_start_m=0.2), meshes)
+    assert partial.grand_total_length_m == pytest.approx(full.grand_total_length_m)
+    assert partial.grand_total_weight_kg == pytest.approx(full.grand_total_weight_kg)

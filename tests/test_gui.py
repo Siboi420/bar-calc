@@ -772,3 +772,18 @@ def test_panel_slope_run_roundtrip(qapp) -> None:
     panel.set_slab(flat)
     assert panel._slope_run.value() == 0.0
     assert panel.canvas.slope_run_m == 0.0
+
+
+def test_panel_slope_start_roundtrip(qapp) -> None:
+    panel = GeometryPanel()
+    panel.canvas.set_points([(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)])
+    panel._thickness.setValue(800.0)   # slope start must stay below thickness
+    panel._slope_run.setValue(400.0)
+    panel._slope_start.setValue(200.0)
+    slab = panel.get_slab()
+    assert slab.slope_run_m == pytest.approx(0.4)
+    assert slab.slope_start_m == pytest.approx(0.2)
+    flat = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.15, cover_bottom_m=0.025, cover_top_m=0.025)
+    panel.set_slab(flat)
+    assert panel._slope_start.value() == 0.0

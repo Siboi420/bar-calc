@@ -119,3 +119,33 @@ def test_wrong_version_rejected(tmp_path: Path) -> None:
     path.write_text('{"version": 99}', encoding="utf-8")
     with pytest.raises(RuntimeError, match="Unsupported project version"):
         load_project(str(path))
+
+
+def test_round_trip_preserves_slope_start(tmp_path: Path) -> None:
+    """v6 saves Slab.slope_start_m; a part-sloped footing survives save/load."""
+    slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.80, cover_bottom_m=0.05, cover_top_m=0.025,
+                slope_run_m=0.4, slope_start_m=0.20)
+    path = tmp_path / "part_sloped.json"
+    save_project(str(path), slab, [])
+    loaded_slab, _ = load_project(str(path))
+    assert loaded_slab.slope_run_m == pytest.approx(0.4)
+    assert loaded_slab.slope_start_m == pytest.approx(0.20)
+
+
+def test_v5_files_load_with_slope_start_none(tmp_path: Path) -> None:
+    """Version-5 files (no slope_start_m key) still load; slope_start_m=None."""
+    payload = {
+        "version": 5,
+        "slab": {"points_m": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]],
+                 "thickness_m": 0.30,
+                 "cover_bottom_m": 0.05, "cover_top_m": 0.025,
+                 "slope_run_m": 0.4},
+        "meshes": [],
+    }
+    path = tmp_path / "v5.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    slab, meshes = load_project(str(path))
+    assert slab.slope_run_m == pytest.approx(0.4)
+    assert slab.slope_start_m is None
+    assert meshes == []

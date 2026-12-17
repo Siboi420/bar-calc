@@ -178,3 +178,24 @@ def test_scene3d_rebuild_keeps_camera(qapp):
     assert np.allclose(np.array(cam.position), before[0], atol=1e-6)
     assert np.allclose(np.array(cam.focal_point), before[1], atol=1e-6)
     assert np.allclose(np.array(cam.up), before[2], atol=1e-6)
+
+
+def test_slab_prism_sloped_partial():
+    """Straight bottom band: an extra ring at slope_start_m keeps the wall
+    vertical up to it, then tapers to the inset top cap."""
+    slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
+                thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
+                slope_run_m=0.6, slope_start_m=0.20)
+    _, tris = earcut_triangles(slab.points_m)
+    n = len(slab.points_m)
+    prism = build_slab_mesh(slab)
+    # two caps + vertical band + sloped band
+    assert prism.n_cells == 2 * len(tris) + 2 * n
+    pts = prism.points
+    mid = pts[np.isclose(pts[:, 2], 0.20)]
+    assert len(mid) == n
+    # The band ring keeps the full base outline; the top ring stays inset.
+    assert abs(mid[:, 0].max() - mid[:, 0].min() - 6.0) < 1e-6
+    assert abs(mid[:, 1].max() - mid[:, 1].min() - 4.0) < 1e-6
+    top_pts = pts[np.isclose(pts[:, 2], 0.30)]
+    assert abs(top_pts[:, 0].max() - top_pts[:, 0].min() - (6.0 - 2 * 0.6)) < 1e-6

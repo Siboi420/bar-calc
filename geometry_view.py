@@ -839,6 +839,7 @@ class GeometryPanel(QWidget):
         self._cover_bottom = QDoubleSpinBox()
         self._cover_top = QDoubleSpinBox()
         self._slope_run = QDoubleSpinBox()
+        self._slope_start = QDoubleSpinBox()
         for spin in (self._thickness, self._cover_bottom, self._cover_top):
             spin.setRange(10.0, 2000.0)
             spin.setSingleStep(5.0)
@@ -848,6 +849,10 @@ class GeometryPanel(QWidget):
         self._slope_run.setSingleStep(50.0)
         self._slope_run.setDecimals(0)
         self._slope_run.setSuffix(" mm")
+        self._slope_start.setRange(0.0, 2000.0)  # 0 = slope from the bottom face
+        self._slope_start.setSingleStep(50.0)
+        self._slope_start.setDecimals(0)
+        self._slope_start.setSuffix(" mm")
         self._thickness.setValue(150.0)
         self._cover_bottom.setValue(25.0)
         self._cover_top.setValue(25.0)
@@ -859,6 +864,8 @@ class GeometryPanel(QWidget):
         params.addWidget(self._cover_top)
         params.addWidget(QLabel("Slope run"))
         params.addWidget(self._slope_run)
+        params.addWidget(QLabel("Slope start"))
+        params.addWidget(self._slope_start)
         params.addStretch(1)
 
         self._area_label = QLabel("Area: —")
@@ -870,9 +877,11 @@ class GeometryPanel(QWidget):
                                     "trapezoid footings; Circle tool: click the centre, "
                                     "then click or type a radius + Enter; Slope run > 0 "
                                     "makes a sloped footing (top face inset, dashed "
-                                    "corner lines). Drag moves; right-click deletes; "
-                                    "double-click edits numerically; Shift = orthogonal; "
-                                    "middle-drag = pan; wheel = zoom; Ctrl+Z = undo.")
+                                    "corner lines); Slope start = height of the straight "
+                                    "bottom band (needs Slope run). Drag moves; right-click "
+                                    "deletes; double-click edits numerically; Shift = "
+                                    "orthogonal; middle-drag = pan; wheel = zoom; "
+                                    "Ctrl+Z = undo.")
         # Wrap instead of forcing the window wide (its text width was the
         # left pane's minimumSizeHint, breaking the 3:1 splitter default).
         self._status_label.setWordWrap(True)
@@ -905,7 +914,7 @@ class GeometryPanel(QWidget):
         self.canvas.changed.connect(self._refresh_points_table)
         self.canvas.readout.connect(self._status_label.setText)
         for spin in (self._thickness, self._cover_bottom, self._cover_top,
-                     self._slope_run):
+                     self._slope_run, self._slope_start):
             spin.valueChanged.connect(self._on_param_changed)
 
     # ------------------------------------------------------------- model
@@ -921,6 +930,8 @@ class GeometryPanel(QWidget):
             cover_top_m=mm_to_m(self._cover_top.value()),
             slope_run_m=(mm_to_m(self._slope_run.value())
                          if self._slope_run.value() > 0.0 else None),
+            slope_start_m=(mm_to_m(self._slope_start.value())
+                           if self._slope_start.value() > 0.0 else None),
         )
 
     def set_slab(self, slab: Slab) -> None:
@@ -928,14 +939,17 @@ class GeometryPanel(QWidget):
         self._cover_bottom.blockSignals(True)
         self._cover_top.blockSignals(True)
         self._slope_run.blockSignals(True)
+        self._slope_start.blockSignals(True)
         self._thickness.setValue(m_to_mm(slab.thickness_m))
         self._cover_bottom.setValue(m_to_mm(slab.cover_bottom_m))
         self._cover_top.setValue(m_to_mm(slab.cover_top_m))
         self._slope_run.setValue(m_to_mm(slab.slope_run_m or 0.0))
+        self._slope_start.setValue(m_to_mm(slab.slope_start_m or 0.0))
         self._thickness.blockSignals(False)
         self._cover_bottom.blockSignals(False)
         self._cover_top.blockSignals(False)
         self._slope_run.blockSignals(False)
+        self._slope_start.blockSignals(False)
         self.canvas.slope_run_m = m_to_mm(slab.slope_run_m or 0.0)
         self.canvas.set_points(slab.points_m)
 
