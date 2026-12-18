@@ -516,11 +516,21 @@ function renderMeshes() {
     const head = document.createElement('div');
     head.className = 'mesh-head';
     const title = document.createElement('strong');
-    title.textContent = `Mesh ${index + 1}`;
+    const subtotal = state.result?.subtotals?.[index];
+    title.textContent = subtotal
+      ? `Mesh ${index + 1} — ${subtotal.bar_count} bars`
+      : `Mesh ${index + 1}`;
     const swatch = document.createElement('input');
     swatch.type = 'color';
     swatch.value = mesh.colour;
     swatch.addEventListener('change', () => { mesh.colour = swatch.value; recalculate(); });
+    if (mesh.side === 'bottom') {
+      const hint = document.createElement('span');
+      hint.className = 'hint';
+      hint.style.padding = '0';
+      hint.textContent = 'bottom: no slope wrap/contour';
+      head.append(hint);
+    }
     const remove = document.createElement('button');
     remove.textContent = 'Remove';
     remove.addEventListener('click', () => { state.meshes.splice(index, 1); recalculate(); });
