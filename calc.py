@@ -147,18 +147,21 @@ def _contour_leg_m(near: Point, far: Point, base_boundary: LineString,
     return (nearest[0], nearest[1], z_end_m)
 
 
-def _contour_row_dists_m(slab: Slab, mesh: Mesh, face_len_m: float) -> list[float]:
-    """Distances along the sloped face (from the top-face edge) of the
-    contour rows.
+def _contour_rows_m(slab: Slab, mesh: Mesh,
+                    face_len_m: float) -> list[tuple[float, float]]:
+    """(distance along the sloped face from the top-face edge, horizontal
+    cover offset) of each contour row.
 
-    The grid is anchored at the toe: the last row sits one perpendicular
-    cover clear of the base edge (horizontal offset cover*cot), and rows
-    step up-slope from it at the mesh spacing — so the slope bars reach the
-    edge with cover, like the flat mesh, instead of stopping a spacing short.
+    The band that can hold a row at cover runs from `slope_start + cover`
+    (cover to the slope bottom) up to `thickness - cover` (cover to the top
+    face); rows start at the bottom of the band and step up-slope by the
+    mesh spacing, so the slope grid reaches the edge instead of stopping a
+    spacing short. A band thinner than two covers (slope_start close to the
+    thickness) cannot hold a full-cover layer, so its cover is reduced to
+    half the band: the slope keeps its bars instead of losing them all.
     """
-    run_m = cast(float, slab.slope_run_m)
     delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
-    cover_m = _mesh_cover_m(slab, mesh)
+    cover_m = min(_mesh_cover_m(slab, mesh), delta_t / 2.0)
     db_m = mm_to_m(mesh.bar_type.diameter_mm)
     offset = _offset_polygon(slab, mesh)
     ominx, ominy, omaxx, omaxy = offset.bounds
@@ -174,17 +177,18 @@ def _contour_row_dists_m(slab: Slab, mesh: Mesh, face_len_m: float) -> list[floa
         spacing_m = mesh.spacing_m
     if spacing_m <= 0.0:
         return []
-    toe_m = face_len_m - cover_m * run_m / delta_t
-    # Both ends keep the perpendicular cover: a row this close to the top-face
-    # edge would sit inside the cover of the flat grid.
-    clear_m = cover_m * run_m / delta_t
-    dists: list[float] = []
+    z_lo = (slab.slope_start_m or 0.0) + cover_m
+    z_hi = slab.thickness_m - cover_m
+    rise_m = spacing_m * delta_t / face_len_m  # spacing along the face -> z
+    cover_h_m = cover_m * face_len_m / delta_t
+    rows: list[tuple[float, float]] = []
     for k in itertools.count(0):
-        dist_m = toe_m - k * spacing_m
-        if dist_m <= clear_m:
+        z_m = z_lo + k * rise_m
+        if z_m > z_hi + 1e-9:
             break
-        dists.append(dist_m)
-    return sorted(dists)
+        rows.append(((slab.thickness_m - z_m) * face_len_m / delta_t,
+                     cover_h_m))
+    return sorted(rows)
 
 
 def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int,
@@ -193,9 +197,9 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int,
     """Contour bars on the sloped face, parallel to the mesh bars.
 
     A Y mesh gets Y-running contour bars on the x=min/x=max slope faces; an X
-    mesh gets X-running ones on the y=min/y=max faces. Rows are anchored at
-    the toe and step up the face at the mesh spacing (see
-    `_contour_row_dists_m`), so the slope grid reaches the base edge with
+    mesh gets X-running ones on the y=min/y=max faces. Rows start at the
+    bottom of the cover band and step up the face at the mesh spacing (see
+    `_contour_rows_m`), so the slope grid reaches the base edge with
     cover. Row s sits at
     z = thickness - s*delta_t and its cross-section is
     inset_polygon(base, run*(1-s) + cover*L/delta_t), so the perpendicular
@@ -214,16 +218,15 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int,
     run_m = cast(float, slab.slope_run_m)
     delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
     face_len_m = math.hypot(run_m, delta_t)
-    cover_m = _mesh_cover_m(slab, mesh)
     db_m = mm_to_m(mesh.bar_type.diameter_mm)
-    # Perpendicular cover -> horizontal offset (exact for the inclined face).
-    cover_h_m = cover_m * face_len_m / delta_t
 
     tol_m = 1e-9  # cut just inside the extreme edge so the chord is the full edge
     instances: list[BarInstance] = []
-    for dist_m in _contour_row_dists_m(slab, mesh, face_len_m):
+    for dist_m, cover_h_m in _contour_rows_m(slab, mesh, face_len_m):
         s = dist_m / face_len_m
-        inset_m = run_m * (1.0 - s) + cover_h_m
+        # Clamped at the top-face inset: a thin band's cover offset can exceed
+        # the run, and the row then sits on the top-face edge line.
+        inset_m = min(run_m * (1.0 - s) + cover_h_m, run_m)
         try:
             ring = inset_polygon(slab.points_m, inset_m)
         except ValueError:

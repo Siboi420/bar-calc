@@ -476,9 +476,9 @@ def test_slope_start_wraps_to_slope_bottom() -> None:
 
 def test_slope_contour_bars_count_positions_cover() -> None:
     """Contour bars on the sloped face of an X mesh: X-running chords on
-    the y=min/y=max faces. Rows are anchored at the toe (one perpendicular
-    cover clear of the base edge) and step up-slope at the mesh spacing, so
-    the slope grid reaches the edge with cover. Row z = thickness -
+    the y=min/y=max faces. Rows start one cover above the slope bottom and
+    step up-slope at the mesh spacing while staying one cover below the top
+    face, so the slope grid reaches the edge with cover. Row z = thickness -
     s*delta_t, perpendicular cover == mesh cover, and each bar is extended
     to the base outline at both ends."""
     slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
@@ -491,21 +491,14 @@ def test_slope_contour_bars_count_positions_cover() -> None:
     face_len = math.hypot(run_m, delta_t)
     spacing = 0.150
     cover_h = 0.025 * face_len / delta_t  # perpendicular cover -> horizontal
-    # Rows are anchored at the toe (one perpendicular cover clear of the base
-    # edge) and step up-slope at the mesh spacing, stopping clear of the top
-    # face's cover zone.
-    clear = 0.025 * run_m / delta_t
-    row_dists: list[float] = []
-    for k in range(20):
-        dist = face_len - clear - k * spacing
-        if dist <= clear:
-            break
-        row_dists.append(dist)
-    row_dists.reverse()
-    assert len(contours) == 2 * len(row_dists)
-    for dist in row_dists:
-        s = dist / face_len
-        z = 0.30 - s * delta_t
+    # Rows fill the cover band (bottom cover .. top-face cover), anchored at
+    # its bottom and stepping up-slope at the mesh spacing.
+    rise = spacing * delta_t / face_len
+    row_z = [0.025 + k * rise for k in range(20)]
+    row_z = [z for z in row_z if z <= 0.30 - 0.025 + 1e-9]
+    assert len(contours) == 2 * len(row_z)
+    for z in row_z:
+        s = (0.30 - z) / delta_t
         inset = run_m * (1.0 - s) + cover_h
         row_bars = [c for c in contours if abs(c.z_m - z) < 1e-9]
         assert len(row_bars) == 2
@@ -562,6 +555,27 @@ def test_slope_contour_partial_slope_shortens_face() -> None:
     # Both sets anchor at the toe: the row nearest the base edge exists in
     # each, and the partial slope's rows sit higher (shorter face).
     assert min(i.z_m for i in pc) > min(i.z_m for i in fc)
+
+
+def test_slope_contour_rows_survive_a_thin_band() -> None:
+    """slope_start_m close to the thickness leaves a slope band thinner than
+    two covers. The rows must not disappear: the band's cover drops to half
+    the band and a single row still covers the slope."""
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    mesh = Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="top")
+    for start in (0.20, 0.25, 0.27, 0.29):
+        contours = _slope_contour_bars(
+            Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
+                 cover_bottom_m=0.05, cover_top_m=0.025,
+                 slope_run_m=0.6, slope_start_m=start), mesh, 0)
+        assert len(contours) >= 2, f"no slope bars at slope_start {start}"
+        zs = sorted({round(c.z_m, 9) for c in contours})
+        # Inside the band, at half its height once the band is that thin.
+        assert zs[0] >= start + min(0.025, (0.30 - start) / 2.0) - 1e-9
+        assert zs[-1] <= 0.30 - min(0.025, (0.30 - start) / 2.0) + 1e-9
+        # Legs still run down to slope_start_m and end on the base outline.
+        for c in contours:
+            assert abs(c.polyline_m[0][2] - start) < 1e-9
 
 
 def test_slope_contour_bars_take_hooks() -> None:

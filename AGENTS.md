@@ -252,13 +252,16 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - Slope contour bars (`calc._slope_contour_bars`): every top mesh on a sloped
   slab also grows contour bars ON the sloped face, parallel to the mesh bars:
   a Y mesh gets Y-running bars on the x=min/x=max slope faces, an X mesh gets
-  X-running bars on the y=min/y=max faces. Rows are anchored at the toe
-  (`_contour_row_dists_m`): the last row sits one perpendicular cover clear of
-  the base edge (horizontal offset cover·run/Δt) and rows step up-slope at the
-  mesh spacing, stopping clear of the top face's cover zone — so the slope grid
-  reaches the edge with cover instead of a spacing short. Rows are dropped
-  where the sloped face is too short (few rows when `slope_start_m` nears the
-  thickness; wrap legs still draw). Row s
+  X-running bars on the y=min/y=max faces. Rows fill the cover band
+  (`_contour_rows_m`): z from `slope_start + cover` (cover to the slope
+  bottom) up to `thickness − cover` (cover to the top face), anchored at the
+  bottom of the band and stepping up-slope at the mesh spacing — so the slope
+  grid reaches the edge with cover instead of a spacing short. A band thinner
+  than two covers (`slope_start_m` near the thickness) cannot hold a
+  full-cover layer, so its cover drops to half the band and at least one row
+  survives (the old perpendicular→horizontal clear term blew up as Δt → 0 and
+  silently deleted every slope bar). The plan inset is clamped at `run` so
+  that thin band's row sits on the top-face edge line. Row s
   sits at z = thickness − s·Δt and its cross-section is
   `inset_polygon(base, run·(1−s) + cover·L_face/Δt)` — the horizontal cover
   offset is the exact perpendicular→horizontal conversion, so the true
