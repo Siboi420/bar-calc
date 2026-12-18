@@ -147,19 +147,58 @@ def _contour_leg_m(near: Point, far: Point, base_boundary: LineString,
     return (nearest[0], nearest[1], z_end_m)
 
 
-def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInstance]:
-    """Contour bars on the sloped face, parallel to the base edge.
+def _contour_row_dists_m(slab: Slab, mesh: Mesh, face_len_m: float) -> list[float]:
+    """Distances along the sloped face (from the top-face edge) of the
+    contour rows: they continue the mesh bar grid on the unrolled surface —
+    the first row one mesh spacing from the outermost flat bar, then every
+    spacing down the face."""
+    run_m = cast(float, slab.slope_run_m)
+    delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
+    cover_m = _mesh_cover_m(slab, mesh)
+    db_m = mm_to_m(mesh.bar_type.diameter_mm)
+    offset = _offset_polygon(slab, mesh)
+    ominx, ominy, omaxx, omaxy = offset.bounds
+    lo, hi = (ominx, omaxx) if mesh.direction == "Y" else (ominy, omaxy)
+    positions = _bar_positions(lo, hi, db_m, mesh.spacing_m, mesh.n_bars)
+    if not positions:
+        return []
+    if len(positions) > 1:
+        spacing_m = positions[1] - positions[0]
+    elif mesh.n_bars:
+        spacing_m = (hi - lo) / mesh.n_bars
+    else:
+        spacing_m = mesh.spacing_m
+    if spacing_m <= 0.0:
+        return []
+    # The perpendicular cover offset shifts a slope bar up-slope by cover*cot;
+    # edge_m is the outermost flat bar's distance from the top-face edge.
+    edge_m = cover_m + (positions[0] - lo)
+    first_m = spacing_m - edge_m + cover_m * run_m / delta_t
+    dists: list[float] = []
+    for k in itertools.count(1):
+        dist_m = first_m + (k - 1) * spacing_m
+        if dist_m > face_len_m:
+            break
+        if dist_m > 0.0:
+            dists.append(dist_m)
+    return dists
 
-    One row per mesh position (the same centred distribution as the mesh,
-    measured along the slope face from the top-face edge to the toe); the
-    cross-section of row s is the base outline mitre-inset by
-    run*(1-s) + cover*L/delta_t, so the true perpendicular cover to the
-    inclined face equals the mesh cover exactly. The bar of a row is the
-    extreme boundary edge on the parent mesh's two termination faces (an X
-    mesh: the x=min/x=max edges, running in Y), extended at both ends along
-    its own line to the base outline (legs down the adjacent sloped faces,
-    like the wrap legs, so the bar spans the full depth). No hooks,
-    extensions or laps.
+
+def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInstance]:
+    """Contour bars on the sloped face, parallel to the mesh bars.
+
+    A Y mesh gets Y-running contour bars on the x=min/x=max slope faces; an X
+    mesh gets X-running ones on the y=min/y=max faces. Rows continue the mesh
+    bar grid across the slope: the first row sits one mesh spacing from the
+    outermost flat bar (edge gap + cover on the top face, then down the slope
+    face), then every spacing down the face. Row s sits at
+    z = thickness - s*delta_t and its cross-section is
+    inset_polygon(base, run*(1-s) + cover*L/delta_t), so the perpendicular
+    cover to the inclined face equals the mesh cover exactly. The bar of a
+    row is the extreme boundary edge on that cross-section, extended at both
+    ends along its own line to the base outline (legs down the adjacent
+    sloped faces, like the wrap legs, so the bar spans the full depth). No
+    hooks, extensions or laps.
     """
     z_end_m = slab.slope_start_m or 0.0
     base_boundary = cast(LineString, Polygon(slab.points_m).boundary)
@@ -169,15 +208,12 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInst
     delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
     face_len_m = math.hypot(run_m, delta_t)
     cover_m = _mesh_cover_m(slab, mesh)
-    db_m = mm_to_m(mesh.bar_type.diameter_mm)
     # Perpendicular cover -> horizontal offset (exact for the inclined face).
     cover_h_m = cover_m * face_len_m / delta_t
 
-    contour_dir = "Y" if mesh.direction == "X" else "X"
-    tol_m = 1e-9  # cut just inside the extreme x so the chord is the full edge
+    tol_m = 1e-9  # cut just inside the extreme edge so the chord is the full edge
     instances: list[BarInstance] = []
-    for dist_m in _bar_positions(0.0, face_len_m, db_m,
-                                 mesh.spacing_m, mesh.n_bars):
+    for dist_m in _contour_row_dists_m(slab, mesh, face_len_m):
         s = dist_m / face_len_m
         inset_m = run_m * (1.0 - s) + cover_h_m
         try:
@@ -186,9 +222,14 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInst
             continue  # this row's cross-section collapses on this outline
         poly = Polygon(ring)
         minx, miny, maxx, maxy = poly.bounds
-        for x_line in (minx + tol_m, maxx - tol_m):
-            hit = poly.intersection(LineString([(x_line, miny - 1.0),
-                                                (x_line, maxy + 1.0)]))
+        if mesh.direction == "Y":
+            cuts = [((minx + tol_m, miny - 1.0), (minx + tol_m, maxy + 1.0)),
+                    ((maxx - tol_m, miny - 1.0), (maxx - tol_m, maxy + 1.0))]
+        else:
+            cuts = [((minx - 1.0, miny + tol_m), (maxx + 1.0, miny + tol_m)),
+                    ((minx - 1.0, maxy - tol_m), (maxx + 1.0, maxy - tol_m))]
+        for cut in cuts:
+            hit = poly.intersection(LineString(cut))
             for part in _iter_line_strings(hit):
                 coords = list(part.coords)
                 (x0, y0), (x1, y1) = coords[0], coords[-1]
@@ -206,7 +247,7 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInst
                 instances.append(BarInstance(
                     mark="",  # filled after schedule grouping
                     mesh_index=mesh_index,
-                    direction=contour_dir,
+                    direction=mesh.direction,
                     bar_type=mesh.bar_type,
                     centreline_m=((x0, y0), (x1, y1)),
                     polyline_m=(leg_a, (x0, y0, z_m), (x1, y1, z_m), leg_b),

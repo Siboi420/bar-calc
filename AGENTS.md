@@ -170,23 +170,27 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   (`test_wrapped_bars_render_expected_cells`); leg ends land on the base
   outline (`test_slope_wrap_legs_land_on_base_outline`, L-shaped outline).
 - Slope contour bars (`calc._slope_contour_bars`): every top mesh on a sloped
-  slab also grows bars ON the sloped face, so the slope carries a full grid
-  (wrap legs + contour rows). Rows are distributed along the sloped face
-  (top-face edge → toe) with the same centred `_bar_positions` convention
-  (count mode honoured); row s sits at z = thickness − s·Δt and its
-  cross-section is `inset_polygon(base, run·(1−s) + cover·L_face/Δt)` — the
-  horizontal cover offset is the exact perpendicular→horizontal conversion,
-  so the true perpendicular cover to the inclined face equals the mesh cover.
-  Each row's bar is the extreme boundary edge on the mesh's two termination
-  faces (X mesh → Y-running bars on the x=min/x=max faces, cut just inside
-  the extreme x), extended at both ends along its own line to the base
-  outline (`_contour_leg_m`, legs down the adjacent sloped faces to
-  `slope_start_m or 0`), so it spans the full slab depth like the wrap legs
-  and draws as a 4-point polyline (leg → chord → leg). No hooks, extensions
-  or laps; leg lengths count in plan AND cutting length. They share the
-  parent `mesh_index` (mesh colour + subtotal) and form separate schedule
+  slab also grows contour bars ON the sloped face, parallel to the mesh bars:
+  a Y mesh gets Y-running bars on the x=min/x=max slope faces, an X mesh gets
+  X-running bars on the y=min/y=max faces. Rows continue the mesh bar grid on
+  the unrolled surface: first row at `dist = spacing − edge_m + cover·run/Δt`
+  from the top-face edge (`edge_m` = cover + the mesh's own edge gap on the
+  top face, the `cover·run/Δt` term undoes the horizontal shift of the
+  perpendicular cover offset), then every `spacing` down the face — so the row
+  nearest the top face is not squeezed against the outermost flat bar. Row s
+  sits at z = thickness − s·Δt and its cross-section is
+  `inset_polygon(base, run·(1−s) + cover·L_face/Δt)` — the horizontal cover
+  offset is the exact perpendicular→horizontal conversion, so the true
+  perpendicular cover to the inclined face equals the mesh cover. Each row's
+  bar is the extreme boundary edge on that cross-section (cut just inside the
+  extreme edge, running the mesh direction), extended at both ends along its
+  own line to the base outline (`_contour_leg_m`, legs down the adjacent
+  sloped faces to `slope_start_m or 0`), so it spans the full slab depth like
+  the wrap legs and draws as a 4-point polyline (leg → chord → leg). No hooks,
+  extensions or laps; leg lengths count in plan AND cutting length. They share
+  the parent `mesh_index` (mesh colour + subtotal) and form separate schedule
   marks by their distinct lengths. `slope_start_m` shortens the face (Δt) and
-  the row span. Bottom meshes get none. Asserted by `test_slope_contour_*`.
+  the leg end z. Bottom meshes get none. Asserted by `test_slope_contour_*`.
 - 3D sloped prism: `view_3d.build_slab_mesh` earcuts the inset polygon for the
   top cap; cell-count invariant `2*len(tris) + len(points)` still holds
   (`test_slab_prism_sloped`).

@@ -227,21 +227,23 @@ def test_feature_edges_extract_slab_edges():
 
 def test_wrapped_bars_render_expected_cells():
     """Slope-wrapped top bars bend the drawing polyline: a plain wrapped bar
-    renders as 3 two-point cells, a hooked one as 5. Contour bars (they run
-    in Y) are excluded."""
+    renders as 3 two-point cells, a hooked one as 5. Contour bars (on the
+    slope rows, outside the top face) are excluded."""
     slab = Slab(points_m=[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
                 thickness_m=0.30, cover_bottom_m=0.05, cover_top_m=0.025,
                 slope_run_m=0.6)
     d10 = BarType(name="D10", diameter_mm=10.0)
     plain = calculate_bars(slab, [Mesh(direction="X", bar_type=d10,
                                        spacing_m=0.150, layer_side="top")])
-    wrapped = [i for i in plain.instances if i.direction == "X"]
+    wrapped = [i for i in plain.instances
+               if 0.625 <= i.centreline_m[0][1] <= 3.375]
     assert len(wrapped) > 0
     assert build_bar_lines(wrapped).n_cells == 3 * len(wrapped)
     hooked = calculate_bars(slab, [Mesh(direction="X", bar_type=d10,
                                         spacing_m=0.150, layer_side="top",
                                         hook_angle_deg=135)])
-    wrapped_h = [i for i in hooked.instances if i.direction == "X"]
+    wrapped_h = [i for i in hooked.instances
+                 if 0.625 <= i.centreline_m[0][1] <= 3.375]
     assert len(wrapped_h) > 0
     assert build_bar_lines(wrapped_h).n_cells == 5 * len(wrapped_h)
 
