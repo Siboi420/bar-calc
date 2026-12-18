@@ -127,6 +127,26 @@ def _offset_polygon(slab: Slab, mesh: Mesh) -> Polygon:
     return offset
 
 
+def _contour_leg_m(near: Point, far: Point, base_boundary: LineString,
+                   z_end_m: float, reach_m: float) -> tuple[float, float, float]:
+    """One contour-bar leg: from its endpoint `near` continue straight on in
+    plan (away from `far`) until the base outline, descending the adjacent
+    sloped face to the bottom of the slope."""
+    dx, dy = near[0] - far[0], near[1] - far[1]
+    length = math.hypot(dx, dy)
+    ux, uy = dx / length, dy / length
+    ray = LineString([near, (near[0] + ux * reach_m, near[1] + uy * reach_m)])
+    hit = ray.intersection(base_boundary)
+    points: list[Point] = []
+    if hit is not None and not hit.is_empty:
+        points = [(g.coords[0][0], g.coords[0][1])
+                  for g in getattr(hit, "geoms", [hit]) if g.geom_type == "Point"]
+    if not points:  # pathological: the ray never crosses the base outline
+        return (near[0], near[1], z_end_m)
+    nearest = min(points, key=lambda p: math.dist(p, near))
+    return (nearest[0], nearest[1], z_end_m)
+
+
 def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInstance]:
     """Contour bars on the sloped face, parallel to the base edge.
 
@@ -136,9 +156,15 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInst
     run*(1-s) + cover*L/delta_t, so the true perpendicular cover to the
     inclined face equals the mesh cover exactly. The bar of a row is the
     extreme boundary edge on the parent mesh's two termination faces (an X
-    mesh: the x=min/x=max edges, running in Y). Plain straight bars: no
-    hooks, extensions or laps.
+    mesh: the x=min/x=max edges, running in Y), extended at both ends along
+    its own line to the base outline (legs down the adjacent sloped faces,
+    like the wrap legs, so the bar spans the full depth). No hooks,
+    extensions or laps.
     """
+    z_end_m = slab.slope_start_m or 0.0
+    base_boundary = cast(LineString, Polygon(slab.points_m).boundary)
+    bminx, bminy, bmaxx, bmaxy = base_boundary.bounds
+    reach_m = math.hypot(bmaxx - bminx, bmaxy - bminy) * 2.0 + 1.0
     run_m = cast(float, slab.slope_run_m)
     delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
     face_len_m = math.hypot(run_m, delta_t)
@@ -166,17 +192,24 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInst
             for part in _iter_line_strings(hit):
                 coords = list(part.coords)
                 (x0, y0), (x1, y1) = coords[0], coords[-1]
-                length_m = math.hypot(x1 - x0, y1 - y0)
-                if length_m < _EPS_LENGTH_M:
+                chord_m = math.hypot(x1 - x0, y1 - y0)
+                if chord_m < _EPS_LENGTH_M:
                     continue  # degenerate contact, not a bar
                 z_m = slab.thickness_m - s * delta_t
+                leg_a = _contour_leg_m((x0, y0), (x1, y1), base_boundary,
+                                       z_end_m, reach_m)
+                leg_b = _contour_leg_m((x1, y1), (x0, y0), base_boundary,
+                                       z_end_m, reach_m)
+                length_m = (chord_m
+                            + math.dist((x0, y0, z_m), leg_a)
+                            + math.dist((x1, y1, z_m), leg_b))
                 instances.append(BarInstance(
                     mark="",  # filled after schedule grouping
                     mesh_index=mesh_index,
                     direction=contour_dir,
                     bar_type=mesh.bar_type,
                     centreline_m=((x0, y0), (x1, y1)),
-                    polyline_m=((x0, y0, z_m), (x1, y1, z_m)),
+                    polyline_m=(leg_a, (x0, y0, z_m), (x1, y1, z_m), leg_b),
                     z_m=z_m,
                     plan_length_m=length_m,
                     cutting_length_m=length_m,

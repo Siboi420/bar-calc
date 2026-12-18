@@ -179,8 +179,12 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   so the true perpendicular cover to the inclined face equals the mesh cover.
   Each row's bar is the extreme boundary edge on the mesh's two termination
   faces (X mesh → Y-running bars on the x=min/x=max faces, cut just inside
-  the extreme x). Plain 2-point bars: no hooks, extensions or laps; they share
-  the parent `mesh_index` (mesh colour + subtotal) and form separate schedule
+  the extreme x), extended at both ends along its own line to the base
+  outline (`_contour_leg_m`, legs down the adjacent sloped faces to
+  `slope_start_m or 0`), so it spans the full slab depth like the wrap legs
+  and draws as a 4-point polyline (leg → chord → leg). No hooks, extensions
+  or laps; leg lengths count in plan AND cutting length. They share the
+  parent `mesh_index` (mesh colour + subtotal) and form separate schedule
   marks by their distinct lengths. `slope_start_m` shortens the face (Δt) and
   the row span. Bottom meshes get none. Asserted by `test_slope_contour_*`.
 - 3D sloped prism: `view_3d.build_slab_mesh` earcuts the inset polygon for the

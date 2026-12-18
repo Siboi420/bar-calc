@@ -388,10 +388,10 @@ def test_sloped_slab_top_reinforcement_on_reduced_face() -> None:
     # to the base outline at z 0: length hypot(0.625, 0.27) per end.
     leg_m = math.hypot(0.625, 0.27)
     base_boundary = Polygon(RECTANGLE_M).boundary
-    # The top mesh also grows contour bars on the sloped face (plain 2-point
-    # polylines); the wrapped bars are the ones with the 4-point wrap polyline.
-    wrapped = [i for i in top.instances if len(i.polyline_m) == 4]
-    contours = [i for i in top.instances if len(i.polyline_m) == 2]
+    # The top mesh also grows contour bars on the sloped face (they run in Y,
+    # so they are the Y-direction instances; the wrapped bars run in X).
+    wrapped = [i for i in top.instances if i.direction == "X"]
+    contours = [i for i in top.instances if i.direction == "Y"]
     assert len(wrapped) > 0 and len(contours) > 0
     for inst in wrapped:
         assert abs(inst.plan_length_m - (4.75 + 2.0 * leg_m)) < 1e-3
@@ -446,10 +446,10 @@ def test_slope_start_wraps_to_slope_bottom() -> None:
     assert sum(i.cutting_length_m for i in fb) == pytest.approx(
         sum(i.cutting_length_m for i in pb))
     # Top mesh: same centrelines and z; only the leg ends move (z 0 -> 0.2).
-    # Contour bars (plain 2-point polylines) are excluded; the wrapped top
-    # bars are the 4-point ones.
-    ft = [i for i in full.instances if i.mesh_index == 0 and len(i.polyline_m) == 4]
-    pt = [i for i in partial.instances if i.mesh_index == 0 and len(i.polyline_m) == 4]
+    # Contour bars (they run in Y) are excluded; wrapped top bars are the
+    # X-direction ones.
+    ft = [i for i in full.instances if i.mesh_index == 0 and i.direction == "X"]
+    pt = [i for i in partial.instances if i.mesh_index == 0 and i.direction == "X"]
     assert len(ft) == len(pt) and len(ft) > 0
     for f, p in zip(ft, pt, strict=True):
         assert f.centreline_m == p.centreline_m
@@ -479,7 +479,7 @@ def test_slope_contour_bars_count_positions_cover() -> None:
     result = calculate_bars(
         slab, [Mesh(direction="X", bar_type=d10, spacing_m=0.150,
                     layer_side="top")])
-    contours = [i for i in result.instances if len(i.polyline_m) == 2]
+    contours = [i for i in result.instances if i.direction == "Y"]
     assert len(contours) > 0
 
     run_m, delta_t = 0.6, 0.30
@@ -506,9 +506,18 @@ def test_slope_contour_bars_count_positions_cover() -> None:
             d_min = abs(delta_t * x0 - run_m * z) / face_len
             d_max = abs(delta_t * (x0 - 6.0) + run_m * z) / face_len
             assert abs(min(d_min, d_max) - 0.025) < 1e-6
-            # Cutting length = the clipped cross-section edge length.
-            assert abs(c.cutting_length_m - (4.0 - 2.0 * inset)) < 1e-3
+            # Cutting length = cross-section edge + two legs to the base
+            # outline (each leg descends the adjacent sloped face to z = 0).
+            leg_m = math.hypot(inset, z)
+            assert abs(c.cutting_length_m - (4.0 - 2.0 * inset + 2.0 * leg_m)) < 1e-3
             assert c.plan_length_m == pytest.approx(c.cutting_length_m)
+            # The bar spans the full depth: leg ends on the base outline at
+            # the slope bottom.
+            poly = c.polyline_m
+            assert len(poly) == 4
+            for x, y, zz in (poly[0], poly[-1]):
+                assert Polygon(RECTANGLE_M).boundary.distance(Point(x, y)) < 1e-6
+                assert abs(zz) < 1e-9
 
 
 def test_slope_contour_partial_slope_shortens_face() -> None:
@@ -524,8 +533,8 @@ def test_slope_contour_partial_slope_shortens_face() -> None:
         Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
              cover_bottom_m=0.05, cover_top_m=0.025,
              slope_run_m=0.6, slope_start_m=0.2), meshes)
-    fc = [i for i in full.instances if len(i.polyline_m) == 2]
-    pc = [i for i in partial.instances if len(i.polyline_m) == 2]
+    fc = [i for i in full.instances if i.direction == "Y"]
+    pc = [i for i in partial.instances if i.direction == "Y"]
     assert len(fc) > 0 and len(pc) < len(fc)
     for c in pc:
         assert 0.2 - 1e-9 <= c.z_m <= 0.30 + 1e-9
@@ -542,7 +551,7 @@ def test_slope_contour_only_on_termination_faces() -> None:
     result = calculate_bars(
         slab, [Mesh(direction="X", bar_type=d10, spacing_m=0.150,
                     layer_side="top")])
-    contours = [i for i in result.instances if len(i.polyline_m) == 2]
+    contours = [i for i in result.instances if i.direction == "Y"]
     assert len(contours) > 0
     for c in contours:
         assert c.direction == "Y"  # never X-running (no bars on y faces)
