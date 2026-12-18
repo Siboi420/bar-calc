@@ -63,7 +63,7 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 |------|------|
 | model.py | Domain dataclasses (Slab, Mesh, BarType, CalculationResult) |
 | units.py | mm↔m conversion — the ONLY place conversions happen |
-| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces; `inset_polygon` mitre-insets the top face for sloped slabs; slope-wrapped top mesh — top bars run down the sloped face to the base outline, legs counted in plan/cutting length; slope CONTOUR bars — every top mesh grows plain bars parallel to the base edge on its two termination faces, rows distributed along the sloped face with exact perpendicular cover) |
+| calc.py | Rebar length/weight pipeline (inward buffer, centrelines, clips, hooks, 3D polylines; shared layer coordinate across faces; `inset_polygon` mitre-insets the top face for sloped slabs; slope-wrapped top mesh — top bars run down the sloped face parallel to it at constant cover, legs counted in plan/cutting length; slope CONTOUR bars — every top mesh grows plain bars parallel to the base edge on its two termination faces, rows distributed along the sloped face with exact perpendicular cover) |
 | geometry_view.py | Geometry tab: interactive plan canvas + vertex table + slab params + shape Template dialog (square/circle/trapezoid/triangle) + Circle tool + Slope run / Slope start spins; parameter edits (thickness, covers, slopes) emit `canvas.changed` so Results and the 3D viewport refresh on every geometry update; the status label word-wraps (its text width used to be the left pane's minimumSizeHint) |
 | reinf_view.py | Reinforcement tab: bar library + collapsible mesh list (QTreeWidget, no table grid: a collapsed mesh row shows only its mesh ID/number; expanding lists every variable — Direction, Bar, Mode, Spacing, Cover, Side, Layer, Hook, Bend 2, Extend, Laps, Colour — one per line as labelled combos/edits/a swatch button on the detail child, collapsed by default; the widget maps are stored on the detail item via `Qt.ItemDataRole.UserRole`); Spacing / No. bars modes, custom hook + bend 2 lengths, per-mesh colour |
 | results_view.py | Results tab: schedule table + CSV/XLSX export |
@@ -233,18 +233,24 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   2×run, z stays at the top-cover line. Asserted by
   `test_sloped_slab_top_reinforcement_on_reduced_face` (6×4 slab, run 0.6 →
   top X-bar centreline on the reduced face — 4.75 m span, z 0.27 — wrapped
-  plan length 4.75 + 2·hypot(0.625, 0.27); bottom X-bar 5.9).
+  plan length 4.75 + 2·hypot(0.54, 0.27) — the legs run parallel to the face;
+  bottom X-bar 5.9).
 - Slope wrap: on a sloped slab every top-mesh bar continues past the reduced
-  top face DOWN the sloped face to the bottom of the slope (base outline).
-  `calc._wrap_leg_endpoint_m` casts a ray from each clipped centreline endpoint
-  along the outward normal of the offset-boundary edge (vertex normals averaged,
-  as in `inset_polygon`) and stops it on the base outline; leg z is
-  `slope_start_m or 0`. Both leg lengths count in plan AND cutting length;
+  top face DOWN the sloped face to the bottom of the slope. The leg runs
+  PARALLEL to the inclined face (`calc._slope_leg_end_m`), so the bar keeps
+  its cover to the sloped surface the whole way down — a chord to the corner
+  used to taper that cover to zero at the toe, which reads as bars that leave
+  the surface. Start point from `_wrap_leg_endpoint_m` (a ray along the
+  outward normal of the offset-boundary edge, vertex normals averaged as in
+  `inset_polygon`); the leg travels `(z − z_end)·run/Δt` in plan, capped by
+  the distance to the base outline, ending at z = `slope_start_m or 0`. Both
+  leg lengths count in plan AND cutting length;
   `centreline_m` stays the flat reduced-face pair (the wrap lives in
   `polyline_m` only), so flat-slab tests and Case-1 numbers are untouched.
   Wrapped plain bars draw as 3 cells, hooked as 5
-  (`test_wrapped_bars_render_expected_cells`); leg ends land on the base
-  outline (`test_slope_wrap_legs_land_on_base_outline`, L-shaped outline).
+  (`test_wrapped_bars_render_expected_cells`); leg ends stay inside the
+  footprint at the slope bottom, never dragged out to the corner
+  (`test_slope_wrap_legs_land_on_base_outline`, L-shaped outline).
   Hooks/bends and the extension attach at the LEG ends and follow the layer
   rule — a top bar's 90° hook points DOWN there too (user preference: never
   upward), so on a full slope the hook may dip below the base plane.
@@ -270,14 +276,14 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   offset is the exact perpendicular→horizontal conversion, so the true
   perpendicular cover to the inclined face equals the mesh cover. Each row's
   bar is the extreme boundary edge on that cross-section (cut just inside the
-  extreme edge, running the mesh direction), extended at both ends along its
-  own line to the base outline (`_contour_leg_m`, legs down the adjacent
-  sloped faces to `slope_start_m or 0`), so it spans the full slab depth like
-  the wrap legs. Extension, hooks and the second bend attach at the LEG ends
-  via the same `_bar_polyline_m` / `_cutting_length_m` used by wrapped flat
-  bars — a bent mesh bends its slope bars too (plain: 4-point polyline, hooked:
-  6-point, hooked+bend2: 8-point). Leg lengths count in plan AND cutting
-  length. They share
+  extreme edge, running the mesh direction) — a PLAIN chord lying on the
+  slope, no corner legs: a leg down the adjacent face would have to bend 90°,
+  and the flat mesh's wrap legs already carry bars down the slope. Extension,
+  hooks and the second bend attach at its ends via `_bar_polyline_m` /
+  `_cutting_length_m` like any flat bar (plain: 2-point polyline, hooked:
+  4-point, hooked+bend2: 6-point). A zero-length leg is handled by
+  `_extend_along_leg_m`'s `fallback` (extensions/hooks run along the bar
+  axis). They share
   the parent `mesh_index` (mesh colour + subtotal) and form separate schedule
   marks by their distinct lengths. `slope_start_m` shortens the face (Δt) and
   the leg end z. Bottom meshes get none. Asserted by `test_slope_contour_*`.

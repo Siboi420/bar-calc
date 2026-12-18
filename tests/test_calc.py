@@ -384,10 +384,11 @@ def test_sloped_slab_top_reinforcement_on_reduced_face() -> None:
         slab, [Mesh(direction="X", bar_type=d10, spacing_m=0.150,
                     layer_side="bottom")])
     # Top face x span = 6.0 - 2*(0.6 + 0.025) = 4.75 m; z = 0.30 - 0.025 - db/2.
-    # Each wrap leg runs from the top-face edge (x 0.625 / 5.375, z 0.27) down
-    # to the base outline at z 0: length hypot(0.625, 0.27) per end.
-    leg_m = math.hypot(0.625, 0.27)
-    base_boundary = Polygon(RECTANGLE_M).boundary
+    # Each wrap leg runs from the top-face edge (x 0.625 / 5.375, z 0.27)
+    # PARALLEL to the sloped face down to the slope bottom (z 0): plan travel
+    # z*run/delta_t = 0.54, so length hypot(0.54, 0.27) per end.
+    travel_m, leg_m = 0.54, math.hypot(0.54, 0.27)
+    footprint = Polygon(RECTANGLE_M)
     # The top mesh also grows contour bars on the sloped face; the wrapped
     # bars are the ones whose centreline spans the full top-face chord.
     def is_wrapped(inst):
@@ -400,13 +401,15 @@ def test_sloped_slab_top_reinforcement_on_reduced_face() -> None:
         assert abs(inst.plan_length_m - (4.75 + 2.0 * leg_m)) < 1e-3
         assert abs(inst.z_m - 0.27) < 1e-9
         # The centreline stays the flat reduced-face segment; the wrap lives
-        # in the polyline only: leg ends on the base outline at the slope bottom.
+        # in the polyline only: leg ends at the slope bottom, one cover in.
         assert abs(inst.centreline_m[0][0] - 0.625) < 1e-9
         assert abs(inst.centreline_m[1][0] - 5.375) < 1e-9
         poly = inst.polyline_m
         assert len(poly) == 4  # plain wrap: [a, seg_start, seg_end, b]
+        assert abs(poly[0][0] - (0.625 - travel_m)) < 1e-9
+        assert abs(poly[-1][0] - (5.375 + travel_m)) < 1e-9
         for x, y, z in (poly[0], poly[-1]):
-            assert base_boundary.distance(Point(x, y)) < 1e-6
+            assert footprint.contains(Point(x, y))  # inside, never at the corner
             assert abs(z) < 1e-9
     # Bottom face keeps the full outline minus bottom cover: 6.0 - 2*0.05,
     # and bottom bars do not wrap.
@@ -462,8 +465,9 @@ def test_slope_start_wraps_to_slope_bottom() -> None:
         assert f.z_m == pytest.approx(p.z_m)
     # z = 0.30 - 0.025 - db/2 + db = 0.28: with a bottom mesh present the top
     # mesh is layer 0, one db ABOVE the top cover line (shared layer numbering).
-    leg_full = math.hypot(0.625, 0.28)
-    leg_partial = math.hypot(0.625, 0.08)
+    # Legs run parallel to the sloped face: plan travel = z*run/delta_t.
+    leg_full = math.hypot(0.28 * 2.0, 0.28)
+    leg_partial = math.hypot(0.08 * 6.0, 0.08)  # delta_t 0.1, run 0.6
     assert sum(i.cutting_length_m for i in ft) == pytest.approx(
         len(ft) * (4.75 + 2.0 * leg_full))
     assert sum(i.cutting_length_m for i in pt) == pytest.approx(
@@ -479,8 +483,8 @@ def test_slope_contour_bars_count_positions_cover() -> None:
     the y=min/y=max faces. Rows start one cover above the slope bottom and
     step up-slope at the mesh spacing while staying one cover below the top
     face, so the slope grid reaches the edge with cover. Row z = thickness -
-    s*delta_t, perpendicular cover == mesh cover, and each bar is extended
-    to the base outline at both ends."""
+    s*delta_t, perpendicular cover == mesh cover, and each bar is the plain
+    chord across the slope face (no corner legs)."""
     slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
                 cover_bottom_m=0.05, cover_top_m=0.025, slope_run_m=0.6)
     d10 = BarType(name="D10", diameter_mm=10.0)
@@ -517,24 +521,19 @@ def test_slope_contour_bars_count_positions_cover() -> None:
             # The toe row keeps the cover clearance to the base edge too.
             assert min(d_min, d_max) <= 0.025 + 1e-6
             assert abs(min(d_min, d_max) - 0.025) < 1e-6
-            # Cutting length = cross-section edge + two legs to the base
-            # outline (each leg descends the adjacent sloped face to z = 0).
-            leg_m = math.hypot(inset, z)
-            assert abs(c.cutting_length_m - (6.0 - 2.0 * inset + 2.0 * leg_m)) < 1e-3
+            # Cutting length = the chord itself, one cover in from the
+            # adjacent faces; a plain bar, no legs.
+            assert abs(c.cutting_length_m - (6.0 - 2.0 * inset)) < 1e-3
             assert c.plan_length_m == pytest.approx(c.cutting_length_m)
-            # The bar spans the full width: leg ends on the base outline at
-            # the slope bottom.
-            poly = c.polyline_m
-            assert len(poly) == 4
-            for x, y, zz in (poly[0], poly[-1]):
-                assert Polygon(RECTANGLE_M).boundary.distance(Point(x, y)) < 1e-6
-                assert abs(zz) < 1e-9
+            assert len(c.polyline_m) == 2
+            for got, want in zip(c.polyline_m[0], (x0, y0, z), strict=True):
+                assert got == pytest.approx(want)
 
 
 def test_slope_contour_partial_slope_shortens_face() -> None:
     """slope_start_m: the sloped face runs only from the top face down to
     slope_start_m, so every contour row sits between slope_start_m and the
-    top face and the legs end at slope_start_m."""
+    top face."""
     d10 = BarType(name="D10", diameter_mm=10.0)
     mesh = Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="top")
     fc = _slope_contour_bars(
@@ -547,11 +546,9 @@ def test_slope_contour_partial_slope_shortens_face() -> None:
     assert len(fc) > 0 and 0 < len(pc) <= len(fc)
     for c in pc:
         assert 0.2 - 1e-9 <= c.z_m <= 0.30 + 1e-9
-        assert abs(c.polyline_m[0][2] - 0.2) < 1e-9
-        assert abs(c.polyline_m[-1][2] - 0.2) < 1e-9
+        assert {round(p[2], 9) for p in c.polyline_m} == {round(c.z_m, 9)}
     # Full-slope rows reach down to the slab bottom.
     assert min(i.z_m for i in fc) < 0.06
-    assert abs(fc[0].polyline_m[0][2]) < 1e-9
     # Both sets anchor at the toe: the row nearest the base edge exists in
     # each, and the partial slope's rows sit higher (shorter face).
     assert min(i.z_m for i in pc) > min(i.z_m for i in fc)
@@ -574,9 +571,8 @@ def test_slope_contour_rows_survive_a_thin_band() -> None:
         # the slope bottom and its cover shrinks to half the band.
         assert zs[0] >= start - 1e-9
         assert zs[-1] <= 0.30 - min(0.025, (0.30 - start) / 2.0) + 1e-9
-        # Legs still run down to slope_start_m and end on the base outline.
-        for c in contours:
-            assert abs(c.polyline_m[0][2] - start) < 1e-9
+        for c in contours:  # plain chord on the slope face
+            assert {round(p[2], 9) for p in c.polyline_m} == {round(c.z_m, 9)}
 
 
 def test_slope_contour_rows_land_on_a_short_steep_band() -> None:
@@ -616,7 +612,7 @@ def test_slope_contour_bars_take_hooks() -> None:
     per_end = leg_m - 2.0 * db_m
     for p, h in zip(plain, hooked, strict=True):
         assert p.centreline_m == h.centreline_m
-        assert len(p.polyline_m) == 4 and len(h.polyline_m) == 6
+        assert len(p.polyline_m) == 2 and len(h.polyline_m) == 4
         assert h.cutting_length_m == pytest.approx(
             p.cutting_length_m + 2.0 * per_end)
         # Hook legs attach at the slope-bottom ends and bend DOWN like any
@@ -665,15 +661,17 @@ def test_slope_wrap_legs_land_on_base_outline() -> None:
     result = calculate_bars(
         slab, [Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="top"),
                Mesh(direction="Y", bar_type=d10, spacing_m=0.150, layer_side="top")])
-    boundary = Polygon(points).boundary
+    footprint = Polygon(points)
     assert len(result.instances) > 0
-    # Contour bars (plain 2-point polylines) are excluded; the wrapped top
-    # bars are the 4-point ones.
+    # Contour bars (plain 2-point chords) are excluded; the wrapped top bars
+    # are the 4-point ones.
     wrapped = [i for i in result.instances if len(i.polyline_m) == 4]
     assert len(wrapped) > 0
     for inst in wrapped:
         poly = inst.polyline_m
         assert len(poly) == 4  # plain wrap: [a, seg_start, seg_end, b]
         for x, y, z in (poly[0], poly[-1]):
-            assert boundary.distance(Point(x, y)) < 1e-6
+            # Legs follow the sloped face down to the slope bottom and stay
+            # inside the footprint (never dragged out to the corner).
+            assert footprint.contains(Point(x, y))
             assert abs(z) < 1e-9  # slope bottom (no slope_start_m)

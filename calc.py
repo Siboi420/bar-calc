@@ -35,7 +35,6 @@ from typing import cast
 
 from shapely import Geometry
 from shapely.geometry import GeometryCollection, LineString, MultiLineString, Polygon
-from shapely.geometry import Point as GeoPoint
 from shapely.geometry.polygon import orient
 
 from model import BarInstance, CalculationResult, Mesh, MeshSubtotal, ScheduleRow, Slab
@@ -127,24 +126,29 @@ def _offset_polygon(slab: Slab, mesh: Mesh) -> Polygon:
     return offset
 
 
-def _contour_leg_m(near: Point, far: Point, base_boundary: LineString,
-                   z_end_m: float, reach_m: float) -> tuple[float, float, float]:
-    """One contour-bar leg: from its endpoint `near` continue straight on in
-    plan (away from `far`) until the base outline, descending the adjacent
-    sloped face to the bottom of the slope."""
-    dx, dy = near[0] - far[0], near[1] - far[1]
-    length = math.hypot(dx, dy)
-    ux, uy = dx / length, dy / length
-    ray = LineString([near, (near[0] + ux * reach_m, near[1] + uy * reach_m)])
+def _slope_leg_end_m(base_boundary: LineString, start: Point, outward: Point,
+                 z_m: float, z_end_m: float, run_m: float, delta_t: float,
+                 reach_m: float) -> tuple[float, float, float]:
+    """End of one bar leg down the sloped face.
+
+    The leg runs PARALLEL to the sloped face, so the bar keeps its cover to
+    the inclined surface all the way down (a chord to the base outline would
+    taper that cover to zero at the corner). It stops at the bottom of the
+    slope, or on the base outline if that is nearer.
+    """
+    ray = LineString([start, (start[0] + outward[0] * reach_m,
+                              start[1] + outward[1] * reach_m)])
     hit = ray.intersection(base_boundary)
-    points: list[Point] = []
+    to_edge_m = reach_m
     if hit is not None and not hit.is_empty:
-        points = [(g.coords[0][0], g.coords[0][1])
-                  for g in getattr(hit, "geoms", [hit]) if g.geom_type == "Point"]
-    if not points:  # pathological: the ray never crosses the base outline
-        return (near[0], near[1], z_end_m)
-    nearest = min(points, key=lambda p: math.dist(p, near))
-    return (nearest[0], nearest[1], z_end_m)
+        dists = [math.dist(start, g.coords[0])
+                 for g in getattr(hit, "geoms", [hit]) if g.geom_type == "Point"]
+        if dists:
+            to_edge_m = min(dists)
+    travel_m = min(max(z_m - z_end_m, 0.0) * run_m / delta_t, to_edge_m)
+    return (start[0] + outward[0] * travel_m,
+            start[1] + outward[1] * travel_m,
+            z_m - travel_m * delta_t / run_m)
 
 
 def _contour_rows_m(slab: Slab, mesh: Mesh,
@@ -205,17 +209,13 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int,
     z = thickness - s*delta_t and its cross-section is
     inset_polygon(base, run*(1-s) + cover*L/delta_t), so the perpendicular
     cover to the inclined face equals the mesh cover exactly. The bar of a
-    row is the extreme boundary edge on that cross-section, extended at both
-    ends along its own line to the base outline (legs down the adjacent
-    sloped faces, like the wrap legs, so the bar spans the full depth).
-    Extension, hooks and the second bend attach at the leg ends exactly as
-    on a wrapped flat bar (`_bar_polyline_m` / `_cutting_length_m`), so a
-    bent mesh bends its slope bars too.
+    row is the extreme boundary edge on that cross-section: a plain bar lying
+    on the slope, one cover clear of the adjacent faces — no corner legs (a
+    leg down the adjacent face would have to bend, and the flat mesh's wrap
+    legs already carry the bars down the slope). Extension, hooks and the
+    second bend attach at its ends (`_bar_polyline_m` /
+    `_cutting_length_m`), so a bent mesh bends its slope bars too.
     """
-    z_end_m = slab.slope_start_m or 0.0
-    base_boundary = cast(LineString, Polygon(slab.points_m).boundary)
-    bminx, bminy, bmaxx, bmaxy = base_boundary.bounds
-    reach_m = math.hypot(bmaxx - bminx, bmaxy - bminy) * 2.0 + 1.0
     run_m = cast(float, slab.slope_run_m)
     delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
     face_len_m = math.hypot(run_m, delta_t)
@@ -252,14 +252,8 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int,
                 if chord_m < _EPS_LENGTH_M:
                     continue  # degenerate contact, not a bar
                 z_m = slab.thickness_m - s * delta_t
-                leg_a = _contour_leg_m((x0, y0), (x1, y1), base_boundary,
-                                       z_end_m, reach_m)
-                leg_b = _contour_leg_m((x1, y1), (x0, y0), base_boundary,
-                                       z_end_m, reach_m)
-                legs_m = (math.dist((x0, y0, z_m), leg_a)
-                          + math.dist((x1, y1, z_m), leg_b))
                 cut_len_m = _cutting_length_m(chord_m, mesh, db_m,
-                                              lap_coefficient_db) + legs_m
+                                              lap_coefficient_db)
                 instances.append(BarInstance(
                     mark="",  # filled after schedule grouping
                     mesh_index=mesh_index,
@@ -267,10 +261,9 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int,
                     bar_type=mesh.bar_type,
                     centreline_m=((x0, y0), (x1, y1)),
                     polyline_m=_bar_polyline_m((x0, y0), (x1, y1), z_m, mesh,
-                                               db_m, leg_a, leg_b),
+                                               db_m),
                     z_m=z_m,
-                    plan_length_m=(chord_m + 2.0 * mesh.extend_into_support_m
-                                   + legs_m),
+                    plan_length_m=chord_m + 2.0 * mesh.extend_into_support_m,
                     cutting_length_m=cut_len_m,
                     weight_kg=cut_len_m * mesh.bar_type.unit_mass,
                 ))
@@ -356,43 +349,34 @@ def _outward_normal_at(poly: Polygon, point: Point, tol: float = 1e-7) -> Point:
 
 
 def _wrap_leg_endpoint_m(offset: Polygon, base_boundary: LineString,
-                         seg_endpoint: Point, z_end_m: float,
+                         seg_endpoint: Point, z_m: float, z_end_m: float,
+                         run_m: float, delta_t: float,
                          reach_m: float) -> tuple[float, float, float]:
-    """One slope-wrap leg end for a top-mesh bar.
-
-    Cast a ray from the centreline endpoint along the outward normal of the
-    offset-polygon boundary edge and stop it at the base outline: the leg
-    runs down the sloped face to the bottom of the slope. Returns the 3D
-    point (xy on the base outline, z at the bottom of the sloped face).
-    """
+    """One slope-wrap leg end for a top-mesh bar: leaves the offset-polygon
+    boundary along its outward normal and follows the sloped face down (see
+    `_slope_leg_m`), staying one cover clear of it."""
     n_x, n_y = _outward_normal_at(offset, seg_endpoint)
-    ray = LineString([seg_endpoint,
-                      (seg_endpoint[0] + n_x * reach_m,
-                       seg_endpoint[1] + n_y * reach_m)])
-    hit = ray.intersection(base_boundary)
-    points: list[Point] = []
-    if hit is not None and not hit.is_empty:
-        points = [(g.coords[0][0], g.coords[0][1])
-                  for g in getattr(hit, "geoms", [hit]) if g.geom_type == "Point"]
-    if not points:  # pathological: the ray never crosses the base outline
-        near = base_boundary.interpolate(base_boundary.project(GeoPoint(seg_endpoint)))
-        return (near.coords[0][0], near.coords[0][1], z_end_m)
-    nearest = min(points, key=lambda p: math.dist(p, seg_endpoint))
-    return (nearest[0], nearest[1], z_end_m)
+    return _slope_leg_end_m(base_boundary, seg_endpoint, (n_x, n_y), z_m,
+                            z_end_m, run_m, delta_t, reach_m)
 
 
 def _extend_along_leg_m(end_3d: tuple[float, float, float],
                         neighbour_3d: tuple[float, float, float],
-                        ext_m: float) -> tuple[tuple[float, float, float], Point]:
+                        ext_m: float, fallback: Point) -> tuple[tuple[float, float, float], Point]:
     """Extension end past a slope-wrap leg end, collinear with the leg.
 
     Returns the 3D end point and the planar unit outward direction: hooks
     bend from the leg end, so the "outward" direction is the leg direction.
+    A zero-length leg (the bar already ends at the bottom of the slope) falls
+    back to the bar axis: `fallback` is its planar outward direction.
     """
     dx = end_3d[0] - neighbour_3d[0]
     dy = end_3d[1] - neighbour_3d[1]
     dz = end_3d[2] - neighbour_3d[2]
     length = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if length < 1e-12:
+        return ((end_3d[0] + fallback[0] * ext_m, end_3d[1] + fallback[1] * ext_m,
+                 end_3d[2]), fallback)
     u = (dx / length, dy / length, dz / length)
     planar = math.hypot(u[0], u[1]) or 1.0
     return ((end_3d[0] + u[0] * ext_m, end_3d[1] + u[1] * ext_m,
@@ -457,8 +441,10 @@ def _bar_polyline_m(seg_start: Point, seg_end: Point, z_m: float,
         out_a, out_b = (-ux, -uy), (ux, uy)
         path = (a, b)
     else:
-        a, out_a = _extend_along_leg_m(wrap_a, (seg_start[0], seg_start[1], z_m), ext)
-        b, out_b = _extend_along_leg_m(wrap_b, (seg_end[0], seg_end[1], z_m), ext)
+        a, out_a = _extend_along_leg_m(wrap_a, (seg_start[0], seg_start[1], z_m),
+                                       ext, (-ux, -uy))
+        b, out_b = _extend_along_leg_m(wrap_b, (seg_end[0], seg_end[1], z_m),
+                                       ext, (ux, uy))
         path = (a, (seg_start[0], seg_start[1], z_m),
                 (seg_end[0], seg_end[1], z_m), b)
     if mesh.hook_angle_deg is None:
@@ -532,6 +518,8 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
     # Slope wrap: on a sloped slab every top-layer bar continues past the
     # reduced top face down the sloped face to the bottom of the slope.
     wrap_z_m = slab.slope_start_m or 0.0  # bottom of the sloped face
+    wrap_run_m = slab.slope_run_m or 0.0
+    wrap_delta_t = slab.thickness_m - wrap_z_m
     base_boundary: LineString | None = None
     wrap_reach_m = 0.0
     if slab.slope_run_m:
@@ -567,10 +555,12 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
                 wrap_a = wrap_b = None
                 leg_len_m = 0.0
                 if mesh.layer_side == "top" and base_boundary is not None:
-                    wrap_a = _wrap_leg_endpoint_m(offset, base_boundary, seg_start,
-                                                  wrap_z_m, wrap_reach_m)
-                    wrap_b = _wrap_leg_endpoint_m(offset, base_boundary, seg_end,
-                                                  wrap_z_m, wrap_reach_m)
+                    wrap_a = _wrap_leg_endpoint_m(
+                        offset, base_boundary, seg_start, z_m, wrap_z_m,
+                        wrap_run_m, wrap_delta_t, wrap_reach_m)
+                    wrap_b = _wrap_leg_endpoint_m(
+                        offset, base_boundary, seg_end, z_m, wrap_z_m,
+                        wrap_run_m, wrap_delta_t, wrap_reach_m)
                     leg_len_m = (math.dist((seg_start[0], seg_start[1], z_m), wrap_a)
                                  + math.dist((seg_end[0], seg_end[1], z_m), wrap_b))
                 plan_len_m = clipped_len_m + 2.0 * mesh.extend_into_support_m + leg_len_m
