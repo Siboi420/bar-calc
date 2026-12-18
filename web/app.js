@@ -826,8 +826,8 @@ async function boot() {
   // The 3D renderer may take a while (or never start without a GPU): the plan
   // and the schedule must not wait for it.
   scene3d.init().then((ok) => {
-    if (!ok) setStatus('3D unavailable; plan and schedule still work', true);
-    else if (state.result) render3D();
+    // the badge already reports the 3D backend: don't clobber the boot status
+    if (ok && state.result) render3D();
   }).catch((error) => console.warn(error));
   try {
     const data = await call('default');

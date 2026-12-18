@@ -158,6 +158,24 @@
 <input type="file" id="fileProject" accept=".json" hidden>
 <input type="file" id="fileIfc" accept=".ifc" hidden>
 
+<script>
+  // Report load-time failures (module import errors, worker crashes) instead
+  // of leaving a silent empty window.
+  (function () {
+    function fail(where, message) {
+      var node = document.getElementById('status');
+      if (!node) return;
+      node.textContent = where + ': ' + message;
+      node.classList.add('err');
+    }
+    window.addEventListener('error', function (e) {
+      fail('error', e.message || (e.target && e.target.src) || e.type);
+    }, true);
+    window.addEventListener('unhandledrejection', function (e) {
+      fail('failed', String((e.reason && e.reason.message) || e.reason));
+    });
+  })();
+</script>
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.180.0/build/three.webgpu.js" } }
 </script>

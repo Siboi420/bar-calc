@@ -9,7 +9,14 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - Python env: `.venv/bin/python` (3.12). Never system python.
 - CLI (Case-1 acceptance take-off): `.venv/bin/python cli.py`
 - Browser app (full feature set, no install): `.venv/bin/python serve.py`
-  → http://127.0.0.1:8000 (see "Browser app" below).
+  → http://127.0.0.1:8000 (see "Browser app" below). Run
+  `.venv/bin/python vendor.py` once first: it stores the Pyodide runtime and
+  the shapely/numpy/openpyxl wheels in web/vendor/ (gitignored, ~16 MB), after
+  which the page loads in ~2 s and works offline. Without it the page pulls
+  ~12.5 MB from jsDelivr on the first load (tens of seconds on a slow link).
+- WebGPU by browser on this machine: chromium needs `--enable-unsafe-webgpu`;
+  Firefox needs `dom.webgpu.enabled=true` in about:config. Without those the
+  3D view runs on the WebGL2 fallback, which is expected, not a bug.
 - GUI: `.venv/bin/python main_window.py` (native Wayland). NVIDIA open
   kernel module (620.x) + Wayland spams `eglSwapBuffers failed with
   0x3003` (known driver-side issue, KDE bko#480800 / NVIDIA #784) while
@@ -83,6 +90,11 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - Why JSON at the boundary: Pyodide turns a JS `null` into `JsNull`, not
   `None`, so proxy conversion broke `parse_project` on a flat slab. `handle_json`
   is JSON in / JSON out and `worker.js` does `JSON.stringify`/`parse`.
+- Firefox quirk that bit us: a module worker whose top level `await`s drops
+  messages posted before that await returns, so `web/worker.js` keeps NO
+  top-level await — `self.onmessage` is assigned synchronously and all async
+  setup (runtime resolve, `import()` of pyodide.mjs) lives inside `boot()`.
+  Symptom when broken: the page sits with an empty status and never loads.
 - First load downloads ~12.5 MB (pyodide.asm.wasm 8.6 MB + numpy 3.1 MB +
   shapely 0.8 MB) from jsDelivr and takes ~10 s here; the browser cache makes
   the next load ~2 s. `worker.js` forwards Pyodide's own stdout/stderr and the

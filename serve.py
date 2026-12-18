@@ -18,11 +18,26 @@ CORE_MODULES = ("calc.py", "model.py", "units.py", "shapes.py", "project_io.py",
                 "export.py", "ifc_lite.py", "cli.py", "web_api.py")
 
 
+# Pyodide needs these served with their real types (a wrong wasm type makes
+# WebAssembly.instantiateStreaming fail).
+MIME_TYPES = {
+    ".wasm": "application/wasm",
+    ".mjs": "text/javascript",
+    ".whl": "application/octet-stream",
+    ".zip": "application/zip",
+    ".json": "application/json",
+}
+
+
 class Handler(SimpleHTTPRequestHandler):
     """web/ as the document root; /core/<module>.py serves the Python core."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB_DIR), **kwargs)
+
+    def guess_type(self, path) -> str:
+        suffix = Path(str(path)).suffix.lower()
+        return MIME_TYPES.get(suffix) or super().guess_type(path)
 
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
@@ -58,6 +73,11 @@ def main() -> None:
     server = make_server()
     host, port = server.server_address[:2]
     print(f"bar-calc web: http://{host}:{port}  (Ctrl+C to stop)")
+    if not (WEB_DIR / "vendor" / "pyodide-lock.json").exists():
+        print("  no local runtime: the page will download Pyodide from the CDN")
+        print("  run `.venv/bin/python vendor.py` once for fast, offline loads")
+    print("  WebGPU needs chromium's --enable-unsafe-webgpu flag on this machine;")
+    print("  without it the 3D view uses the WebGL2 fallback")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
