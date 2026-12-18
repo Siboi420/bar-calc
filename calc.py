@@ -447,10 +447,9 @@ def _bar_polyline_m(seg_start: Point, seg_end: Point, z_m: float,
     dx, dy = seg_end[0] - seg_start[0], seg_end[1] - seg_start[1]
     length = math.hypot(dx, dy)
     ux, uy = dx / length, dy / length
-    # Into-slab direction: away from a flat face (+z for bottom, -z for top),
-    # but a slope-attached end sits on the inclined face, whose inward normal
-    # points UP — so its hooks bend up into the concrete, not below the base.
-    s_z = 1.0 if mesh.layer_side == "bottom" or wrap_a is not None else -1.0
+    # Into-slab direction follows the face: bottom bars hook up, top bars down
+    # (including the slope-attached ends — a top bar's hook never points up).
+    s_z = 1.0 if mesh.layer_side == "bottom" else -1.0
     ext = mesh.extend_into_support_m
     if wrap_a is None or wrap_b is None:
         a = (seg_start[0] - ux * ext, seg_start[1] - uy * ext, z_m)

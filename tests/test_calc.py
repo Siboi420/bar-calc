@@ -619,14 +619,13 @@ def test_slope_contour_bars_take_hooks() -> None:
         assert len(p.polyline_m) == 4 and len(h.polyline_m) == 6
         assert h.cutting_length_m == pytest.approx(
             p.cutting_length_m + 2.0 * per_end)
-        # Hook legs attach at the slope-bottom ends and bend UP into the
-        # concrete (the inclined face's inward normal points up), never below
-        # the base outline.
+        # Hook legs attach at the slope-bottom ends and bend DOWN like any
+        # other top bar (never upward).
         for hook, leg in ((h.polyline_m[0], h.polyline_m[1]),
                           (h.polyline_m[-1], h.polyline_m[-2])):
             assert hook[0] == pytest.approx(leg[0], abs=1e-9)
             assert hook[1] == pytest.approx(leg[1], abs=1e-9)
-            assert hook[2] > leg[2] + 1e-3
+            assert hook[2] < leg[2] - 1e-3
 
 
 def test_slope_contour_only_on_termination_faces() -> None:

@@ -245,10 +245,9 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   Wrapped plain bars draw as 3 cells, hooked as 5
   (`test_wrapped_bars_render_expected_cells`); leg ends land on the base
   outline (`test_slope_wrap_legs_land_on_base_outline`, L-shaped outline).
-  Hooks/bends and the extension attach at the LEG ends; the into-slab
-  direction there is UP (`_bar_polyline_m` forces `s_z = +1` whenever a wrap
-  leg is present — the inclined face's inward normal points up, so a hook must
-  not bend below the base outline, unlike a flat top bar which bends down).
+  Hooks/bends and the extension attach at the LEG ends and follow the layer
+  rule — a top bar's 90° hook points DOWN there too (user preference: never
+  upward), so on a full slope the hook may dip below the base plane.
 - Slope contour bars (`calc._slope_contour_bars`): every top mesh on a sloped
   slab also grows contour bars ON the sloped face, parallel to the mesh bars:
   a Y mesh gets Y-running bars on the x=min/x=max slope faces, an X mesh gets
