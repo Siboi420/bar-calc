@@ -41,6 +41,19 @@ def load_project(path: str) -> tuple[Slab, list[Mesh]]:
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"{path} is not valid JSON: {exc}") from exc
 
+    try:
+        return parse_project(payload)
+    except RuntimeError as exc:
+        raise RuntimeError(f"{path}: {exc}") from exc
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError(f"{path} has an unexpected structure: {exc}") from exc
+
+
+def parse_project(payload: dict) -> tuple[Slab, list[Mesh]]:
+    """Project payload (already decoded) -> Slab and meshes.
+
+    Raises RuntimeError for an unsupported version or an unexpected shape.
+    """
     if payload.get("version") not in SUPPORTED_VERSIONS:
         raise RuntimeError(
             f"Unsupported project version: {payload.get('version')!r} "
@@ -60,8 +73,9 @@ def load_project(path: str) -> tuple[Slab, list[Mesh]]:
         )
         meshes: list[Mesh] = []
         for data in payload["meshes"]:
+            data = dict(data)  # do not mutate the caller's payload
             bar_type = BarType(**data.pop("bar_type"))
             meshes.append(Mesh(bar_type=bar_type, **data))
     except (KeyError, TypeError, ValueError) as exc:
-        raise RuntimeError(f"{path} has an unexpected structure: {exc}") from exc
+        raise RuntimeError(f"unexpected project structure: {exc}") from exc
     return slab, meshes

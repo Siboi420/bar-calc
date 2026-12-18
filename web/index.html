@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bar-calc — RC rebar take-off</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; background: #0b0b0d; color: #e6e6e6; }
+  header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #222; }
+  header h1 { font-size: 14px; font-weight: 600; margin: 0 12px 0 0; }
+  header .sp { flex: 1; }
+  #backend { padding: 2px 8px; border-radius: 10px; background: #233; color: #9fd; font-size: 12px; }
+  #backend.webgl { background: #332; color: #fd9; }
+  main { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto; height: calc(100vh - 44px); }
+  #stage { position: relative; grid-row: 1; grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; }
+  #plan, #scene { width: 100%; height: 100%; display: block; background: #000; }
+  #plan { cursor: crosshair; }
+  aside { grid-column: 1 / -1; height: 34vh; overflow: auto; border-top: 1px solid #222; padding: 8px 12px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 3px 8px; border-bottom: 1px solid #1c1c1c; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: #9aa; font-weight: 500; }
+  tfoot td { color: #cfe; font-weight: 600; }
+  button { background: #1a1a1f; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button:hover { background: #24242b; }
+  label { display: inline-flex; gap: 6px; align-items: center; color: #aab; }
+  #err { color: #f88; }
+</style>
+</head>
+<body>
+<header>
+  <h1>bar-calc</h1>
+  <label>Project <input id="file" type="file" accept=".json" hidden>
+    <button id="load">Load JSON…</button></label>
+  <button id="reset">Case-1 sample</button>
+  <span id="err"></span>
+  <span class="sp"></span>
+  <span id="backend">renderer…</span>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="plan"></canvas>
+    <canvas id="scene"></canvas>
+  </div>
+  <aside>
+    <table>
+      <thead><tr>
+        <th>Mark</th><th>Bar</th><th>Ø (mm)</th><th>Cut length (m)</th>
+        <th>Qty</th><th>Total length (m)</th><th>Weight (kg)</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+      <tfoot id="totals"></tfoot>
+    </table>
+  </aside>
+</main>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.180.0/build/three.webgpu.js" } }
+</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
