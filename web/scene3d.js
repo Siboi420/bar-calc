@@ -13,7 +13,9 @@ export class Scene3D {
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.05, 2000);
     this.group = new THREE.Group();
     this.scene.add(this.group);
-    this.orbit = { theta: -0.95, phi: 0.72, dist: 10, target: new THREE.Vector3() };
+    // iso by default, like the desktop viewport's first build
+    this.orbit = { theta: Math.PI / 4, phi: Math.acos(1 / Math.sqrt(3)),
+      dist: 10, target: new THREE.Vector3() };
     this.meshVisible = new Set();
     this.cut = { axis: 0, fraction: 1 };
   }
@@ -50,23 +52,60 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
   }
 
+  // VTK's trackball mapping, as the desktop viewport behaves: left drag
+  // rotates, middle drag (or shift + left) pans, right drag (or the wheel)
+  // dollies, and the right button never opens a menu.
   _bindInput() {
     let drag = null;
-    this.canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; });
+    const begin = (e) => {
+      const mode = e.button === 1 || (e.button === 0 && e.shiftKey) ? 'pan'
+        : e.button === 2 ? 'zoom' : 'rotate';
+      drag = { x: e.clientX, y: e.clientY, mode };
+      this.canvas.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+    };
+    this.canvas.addEventListener('pointerdown', begin);
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('pointerup', () => { drag = null; });
     window.addEventListener('pointermove', (e) => {
       if (!drag) return;
-      const { orbit } = this;
-      orbit.theta -= (e.clientX - drag[0]) * 0.01;
-      orbit.phi = Math.max(0.06, Math.min(1.55, orbit.phi - (e.clientY - drag[1]) * 0.01));
-      drag = [e.clientX, e.clientY];
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      if (drag.mode === 'rotate') this._rotate(dx, dy);
+      else if (drag.mode === 'pan') this._pan(dx, dy);
+      // dragging the full height doubles/halves the zoom, as VTK does
+      else this._dolly((dy * Math.LN2) / (this.canvas.clientHeight || 1));
       this._placeCamera();
     });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.orbit.dist = Math.max(0.5, this.orbit.dist * (1 + Math.sign(e.deltaY) * 0.12));
+      this._dolly(Math.sign(e.deltaY) * 0.12);
       this._placeCamera();
     }, { passive: false });
+  }
+
+  _rotate(dx, dy) {
+    const { orbit } = this;
+    orbit.theta -= dx * 0.01;
+    orbit.phi = Math.max(0.06, Math.min(1.55, orbit.phi - dy * 0.01));
+  }
+
+  _dolly(amount) {
+    this.orbit.dist = Math.max(0.2, Math.min(5000, this.orbit.dist * Math.exp(amount)));
+  }
+
+  // Pan slides the focal point across the view plane (the camera follows it).
+  _pan(dx, dy) {
+    const height = this.canvas.clientHeight || 1;
+    const scale = (2 * this.orbit.dist
+      * Math.tan(((this.camera.fov / 2) * Math.PI) / 180)) / height;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1);
+    this.orbit.target
+      .addScaledVector(right, -dx * scale)
+      .addScaledVector(up, dy * scale);
   }
 
   _placeCamera() {
@@ -80,10 +119,12 @@ export class Scene3D {
     this.camera.lookAt(target);
   }
 
+  // VTK's "iso" view: the camera sits along +X+Y+Z from the focal point.
   resetView() {
-    this.orbit.theta = -0.95;
-    this.orbit.phi = 0.72;
+    this.orbit.theta = Math.PI / 4;
+    this.orbit.phi = Math.acos(1 / Math.sqrt(3));
     this._frame();
+    this._placeCamera();
   }
 
   _frame() {

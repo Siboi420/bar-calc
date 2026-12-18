@@ -102,6 +102,13 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   awaited by `boot()`). On this machine chromium needs
   `--enable-unsafe-webgpu` for WebGPU, and the three.js CDN import needs
   network.
+- 3D gestures follow VTK's trackball mapping, because that is what the
+  desktop viewport does: left drag rotates, middle drag (or shift + left)
+  pans the focal point, right drag dollies by drag distance / canvas height,
+  the wheel dollies per notch, right-click opens no menu, and "Reset view"
+  restores the iso camera (camera along +X+Y+Z) — pixel-identical to the
+  initial view. Don't make every drag rotate: pan and dolly must stay
+  separate gestures.
 - UI mirrors the desktop: left tabs Geometry (draw / circle / template / undo /
   fit, t + covers + slope spins, vertex table) and 3D (mesh toggles, cut
   axis + slider, reset view); right tabs Reinforcement (bar, direction, mode,
