@@ -10,12 +10,19 @@ let ready = null;
 const stage = (text) => self.postMessage({ id: 'stage', result: text });
 
 async function boot() {
-  stage('fetching pyodide');
+  stage('downloading pyodide (~9 MB, first run only)');
+  // Pyodide's own messages ("Loading numpy, shapely") become status updates,
+  // so a slow first load shows progress instead of looking stuck.
   const pyodide = await loadPyodide({
     indexURL: 'https://cdn.jsdelivr.net/pyodide/v0.28.2/full/',
+    stdout: (line) => stage(line),
+    stderr: (line) => stage(line),
   });
-  stage('loading shapely');
-  await pyodide.loadPackage(['shapely']);
+  stage('downloading shapely + numpy (~4 MB, first run only)');
+  await pyodide.loadPackage(['shapely'], {
+    messageCallback: (msg) => stage(msg),
+    errorCallback: (err) => stage(`package error: ${err}`),
+  });
   stage('loading core modules');
   for (const module of CORE) {
     const text = await (await fetch(`/core/${module}`)).text();

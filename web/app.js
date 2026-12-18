@@ -32,9 +32,26 @@ worker.addEventListener('error', (event) => {
   setStatus(`worker error: ${event.message || event.type}`, true);
 });
 worker.addEventListener('messageerror', () => setStatus('worker message error', true));
+let stageSince = Date.now();
+let stageTicker = null;
+function showStage(text) {
+  stageSince = Date.now();
+  const paint = () => {
+    const seconds = Math.round((Date.now() - stageSince) / 1000);
+    setStatus(seconds >= 3 ? `${text} — ${seconds} s` : text);
+  };
+  paint();
+  if (stageTicker) clearInterval(stageTicker);
+  stageTicker = setInterval(paint, 1000);
+}
+function stopStageTicker() {
+  if (stageTicker) clearInterval(stageTicker);
+  stageTicker = null;
+}
+
 worker.addEventListener('message', (event) => {
   const { id, result, error } = event.data;
-  if (id === 'stage') { setStatus(String(result)); return; }
+  if (id === 'stage') { showStage(String(result)); return; }
   if (id === 'boot') { console.info('worker:', result); return; }
   const entry = pending.get(id);
   if (!entry) return;
@@ -101,6 +118,7 @@ async function recalculate() {
   try {
     setStatus('calculating…');
     state.result = await call('calc', { payload: payload() });
+    stopStageTicker();
     setStatus(`${state.result.instances.length} bars`);
     drawPlan();
     renderMeshes();

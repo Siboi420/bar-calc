@@ -83,6 +83,12 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 - Why JSON at the boundary: Pyodide turns a JS `null` into `JsNull`, not
   `None`, so proxy conversion broke `parse_project` on a flat slab. `handle_json`
   is JSON in / JSON out and `worker.js` does `JSON.stringify`/`parse`.
+- First load downloads ~12.5 MB (pyodide.asm.wasm 8.6 MB + numpy 3.1 MB +
+  shapely 0.8 MB) from jsDelivr and takes ~10 s here; the browser cache makes
+  the next load ~2 s. `worker.js` forwards Pyodide's own stdout/stderr and the
+  package `messageCallback` as `stage` messages and `app.js` adds an elapsed
+  counter, so a slow load shows progress ("Loading numpy, shapely — 6 s")
+  instead of looking stuck. Keep that feedback when touching the boot path.
 - Commands: `default` (Case-1 sample), `calc`, `save` (project-file text),
   `csv`, `xlsx` (openpyxl via micropip, bytes back), `ifc`, `template`.
 - `ifc_lite.py` replaces ifcopenshell in the browser (it cannot run in WASM).
