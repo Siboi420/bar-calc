@@ -560,7 +560,7 @@ def test_slope_contour_partial_slope_shortens_face() -> None:
 def test_slope_contour_rows_survive_a_thin_band() -> None:
     """slope_start_m close to the thickness leaves a slope band thinner than
     two covers. The rows must not disappear: the band's cover drops to half
-    the band and a single row still covers the slope."""
+    the band, so the slope keeps its rows."""
     d10 = BarType(name="D10", diameter_mm=10.0)
     mesh = Mesh(direction="X", bar_type=d10, spacing_m=0.150, layer_side="top")
     for start in (0.20, 0.25, 0.27, 0.29):
@@ -570,12 +570,32 @@ def test_slope_contour_rows_survive_a_thin_band() -> None:
                  slope_run_m=0.6, slope_start_m=start), mesh, 0)
         assert len(contours) >= 2, f"no slope bars at slope_start {start}"
         zs = sorted({round(c.z_m, 9) for c in contours})
-        # Inside the band, at half its height once the band is that thin.
-        assert zs[0] >= start + min(0.025, (0.30 - start) / 2.0) - 1e-9
+        # Inside the band [slope_start, thickness - cover]: the rows start at
+        # the slope bottom and its cover shrinks to half the band.
+        assert zs[0] >= start - 1e-9
         assert zs[-1] <= 0.30 - min(0.025, (0.30 - start) / 2.0) + 1e-9
         # Legs still run down to slope_start_m and end on the base outline.
         for c in contours:
             assert abs(c.polyline_m[0][2] - start) < 1e-9
+
+
+def test_slope_contour_rows_land_on_a_short_steep_band() -> None:
+    """t=600, run=500, slope_start=500 (a 100 mm chamfer): the rows must sit on
+    the sloped band, clear of both the base edge and the top-face edge — not
+    collapsed onto the top-face outline, which reads as 'no slope bars'."""
+    d13 = BarType(name="D13", diameter_mm=13.0)
+    mesh = Mesh(direction="X", bar_type=d13, spacing_m=0.150, layer_side="top")
+    contours = _slope_contour_bars(
+        Slab(points_m=list(RECTANGLE_M), thickness_m=0.60,
+             cover_bottom_m=0.05, cover_top_m=0.05,
+             slope_run_m=0.5, slope_start_m=0.5), mesh, 0)
+    assert len(contours) >= 4  # at least two rows on each flanking face
+    insets = {round(min(c.centreline_m[0][1], 4.0 - c.centreline_m[0][1]), 9)
+              for c in contours}  # mirror the two flanking faces onto one
+    for inset in insets:
+        assert 0.05 < inset < 0.45, f"row stranded off the slope band: {inset}"
+    for c in contours:
+        assert 0.5 - 1e-9 <= c.z_m <= 0.55 + 1e-9
 
 
 def test_slope_contour_bars_take_hooks() -> None:

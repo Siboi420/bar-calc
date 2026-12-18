@@ -253,15 +253,19 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   slab also grows contour bars ON the sloped face, parallel to the mesh bars:
   a Y mesh gets Y-running bars on the x=min/x=max slope faces, an X mesh gets
   X-running bars on the y=min/y=max faces. Rows fill the cover band
-  (`_contour_rows_m`): z from `slope_start + cover` (cover to the slope
-  bottom) up to `thickness − cover` (cover to the top face), anchored at the
-  bottom of the band and stepping up-slope at the mesh spacing — so the slope
-  grid reaches the edge with cover instead of a spacing short. A band thinner
-  than two covers (`slope_start_m` near the thickness) cannot hold a
-  full-cover layer, so its cover drops to half the band and at least one row
-  survives (the old perpendicular→horizontal clear term blew up as Δt → 0 and
-  silently deleted every slope bar). The plan inset is clamped at `run` so
-  that thin band's row sits on the top-face edge line. Row s
+  (`_contour_rows_m`): z from `max(slope_start, cover)` (the bottom of the
+  sloped face, one cover above the bottom plate) up to `thickness − cover`
+  (cover to the top face), anchored at the bottom of the band and stepping
+  up-slope at the mesh spacing — so the slope grid reaches the edge with
+  cover instead of a spacing short. A band thinner than two covers
+  (`slope_start_m` near the thickness) cannot hold a full-cover layer, so its
+  cover drops to half the band and rows survive (the old
+  perpendicular→horizontal clear term blew up as Δt → 0 and silently deleted
+  every slope bar). A row whose cover offset pushes its plan inset past `run`
+  (the top-face edge) is DROPPED, never clamped onto that edge: clamping put
+  every row of a short steep band on the top-face outline, which reads as
+  "bars only on the flat top" (t=600/run=500/start=500 with 50 cover now gets
+  2 rows per face at 255 and 402 mm from the base edge). Row s
   sits at z = thickness − s·Δt and its cross-section is
   `inset_polygon(base, run·(1−s) + cover·L_face/Δt)` — the horizontal cover
   offset is the exact perpendicular→horizontal conversion, so the true

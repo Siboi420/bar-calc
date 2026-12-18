@@ -152,13 +152,14 @@ def _contour_rows_m(slab: Slab, mesh: Mesh,
     """(distance along the sloped face from the top-face edge, horizontal
     cover offset) of each contour row.
 
-    The band that can hold a row at cover runs from `slope_start + cover`
-    (cover to the slope bottom) up to `thickness - cover` (cover to the top
-    face); rows start at the bottom of the band and step up-slope by the
-    mesh spacing, so the slope grid reaches the edge instead of stopping a
-    spacing short. A band thinner than two covers (slope_start close to the
-    thickness) cannot hold a full-cover layer, so its cover is reduced to
-    half the band: the slope keeps its bars instead of losing them all.
+    The band that can hold a row at cover runs from `slope_start` (or one
+    cover above the bottom face, whichever is higher — where the sloped face
+    starts) up to `thickness - cover` (cover to the top face); rows start at
+    the bottom of the band and step up-slope by the mesh spacing, so the
+    slope grid reaches the edge instead of stopping a spacing short. A band
+    thinner than two covers (slope_start close to the thickness) cannot hold
+    a full-cover layer, so its cover is reduced to half the band: the slope
+    keeps its bars instead of losing them all.
     """
     delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
     cover_m = min(_mesh_cover_m(slab, mesh), delta_t / 2.0)
@@ -177,7 +178,7 @@ def _contour_rows_m(slab: Slab, mesh: Mesh,
         spacing_m = mesh.spacing_m
     if spacing_m <= 0.0:
         return []
-    z_lo = (slab.slope_start_m or 0.0) + cover_m
+    z_lo = max(slab.slope_start_m or 0.0, cover_m)
     z_hi = slab.thickness_m - cover_m
     rise_m = spacing_m * delta_t / face_len_m  # spacing along the face -> z
     cover_h_m = cover_m * face_len_m / delta_t
@@ -224,9 +225,12 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int,
     instances: list[BarInstance] = []
     for dist_m, cover_h_m in _contour_rows_m(slab, mesh, face_len_m):
         s = dist_m / face_len_m
-        # Clamped at the top-face inset: a thin band's cover offset can exceed
-        # the run, and the row then sits on the top-face edge line.
-        inset_m = min(run_m * (1.0 - s) + cover_h_m, run_m)
+        # Rows sit on the sloped band, plan inset 0 (base edge) .. run (top-face
+        # edge); a row whose cover offset pushes it past the run has no room on
+        # this face and is simply dropped (never clamped onto the edge line).
+        inset_m = run_m * (1.0 - s) + cover_h_m
+        if inset_m > run_m + 1e-9:
+            continue
         try:
             ring = inset_polygon(slab.points_m, inset_m)
         except ValueError:
