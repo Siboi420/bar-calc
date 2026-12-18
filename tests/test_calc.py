@@ -476,10 +476,11 @@ def test_slope_start_wraps_to_slope_bottom() -> None:
 
 def test_slope_contour_bars_count_positions_cover() -> None:
     """Contour bars on the sloped face of an X mesh: X-running chords on
-    the y=min/y=max faces, continuing the mesh grid (first row one spacing
-    from the outermost flat bar, then every spacing down the unrolled
-    face), at z = thickness - s*delta_t, perpendicular cover == mesh cover,
-    extended to the base outline at both ends."""
+    the y=min/y=max faces. Rows are anchored at the toe (one perpendicular
+    cover clear of the base edge) and step up-slope at the mesh spacing, so
+    the slope grid reaches the edge with cover. Row z = thickness -
+    s*delta_t, perpendicular cover == mesh cover, and each bar is extended
+    to the base outline at both ends."""
     slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
                 cover_bottom_m=0.05, cover_top_m=0.025, slope_run_m=0.6)
     d10 = BarType(name="D10", diameter_mm=10.0)
@@ -489,11 +490,19 @@ def test_slope_contour_bars_count_positions_cover() -> None:
     run_m, delta_t = 0.6, 0.30
     face_len = math.hypot(run_m, delta_t)
     spacing = 0.150
-    edge_m = 0.025 + 0.025  # cover + mesh edge gap on the top face
-    cover_cot = 0.025 * run_m / delta_t  # perpendicular cover shifts up-slope
-    row_dists = [k * spacing - edge_m + cover_cot for k in range(1, 5)]  # 0.15..0.60
-    assert len(contours) == 2 * len(row_dists)
     cover_h = 0.025 * face_len / delta_t  # perpendicular cover -> horizontal
+    # Rows are anchored at the toe (one perpendicular cover clear of the base
+    # edge) and step up-slope at the mesh spacing, stopping clear of the top
+    # face's cover zone.
+    clear = 0.025 * run_m / delta_t
+    row_dists: list[float] = []
+    for k in range(20):
+        dist = face_len - clear - k * spacing
+        if dist <= clear:
+            break
+        row_dists.append(dist)
+    row_dists.reverse()
+    assert len(contours) == 2 * len(row_dists)
     for dist in row_dists:
         s = dist / face_len
         z = 0.30 - s * delta_t
@@ -511,6 +520,9 @@ def test_slope_contour_bars_count_positions_cover() -> None:
             # Perpendicular cover to the inclined face == mesh cover.
             d_min = abs(delta_t * y0 - run_m * z) / face_len
             d_max = abs(delta_t * (y0 - 4.0) + run_m * z) / face_len
+            assert abs(min(d_min, d_max) - 0.025) < 1e-6
+            # The toe row keeps the cover clearance to the base edge too.
+            assert min(d_min, d_max) <= 0.025 + 1e-6
             assert abs(min(d_min, d_max) - 0.025) < 1e-6
             # Cutting length = cross-section edge + two legs to the base
             # outline (each leg descends the adjacent sloped face to z = 0).
@@ -547,6 +559,9 @@ def test_slope_contour_partial_slope_shortens_face() -> None:
     # Full-slope rows reach down to the slab bottom.
     assert min(i.z_m for i in fc) < 0.06
     assert abs(fc[0].polyline_m[0][2]) < 1e-9
+    # Both sets anchor at the toe: the row nearest the base edge exists in
+    # each, and the partial slope's rows sit higher (shorter face).
+    assert min(i.z_m for i in pc) > min(i.z_m for i in fc)
 
 
 def test_slope_contour_only_on_termination_faces() -> None:

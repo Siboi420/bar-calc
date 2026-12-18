@@ -149,9 +149,13 @@ def _contour_leg_m(near: Point, far: Point, base_boundary: LineString,
 
 def _contour_row_dists_m(slab: Slab, mesh: Mesh, face_len_m: float) -> list[float]:
     """Distances along the sloped face (from the top-face edge) of the
-    contour rows: they continue the mesh bar grid on the unrolled surface —
-    the first row one mesh spacing from the outermost flat bar, then every
-    spacing down the face."""
+    contour rows.
+
+    The grid is anchored at the toe: the last row sits one perpendicular
+    cover clear of the base edge (horizontal offset cover*cot), and rows
+    step up-slope from it at the mesh spacing — so the slope bars reach the
+    edge with cover, like the flat mesh, instead of stopping a spacing short.
+    """
     run_m = cast(float, slab.slope_run_m)
     delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
     cover_m = _mesh_cover_m(slab, mesh)
@@ -170,28 +174,27 @@ def _contour_row_dists_m(slab: Slab, mesh: Mesh, face_len_m: float) -> list[floa
         spacing_m = mesh.spacing_m
     if spacing_m <= 0.0:
         return []
-    # The perpendicular cover offset shifts a slope bar up-slope by cover*cot;
-    # edge_m is the outermost flat bar's distance from the top-face edge.
-    edge_m = cover_m + (positions[0] - lo)
-    first_m = spacing_m - edge_m + cover_m * run_m / delta_t
+    toe_m = face_len_m - cover_m * run_m / delta_t
+    # Both ends keep the perpendicular cover: a row this close to the top-face
+    # edge would sit inside the cover of the flat grid.
+    clear_m = cover_m * run_m / delta_t
     dists: list[float] = []
-    for k in itertools.count(1):
-        dist_m = first_m + (k - 1) * spacing_m
-        if dist_m > face_len_m:
+    for k in itertools.count(0):
+        dist_m = toe_m - k * spacing_m
+        if dist_m <= clear_m:
             break
-        if dist_m > 0.0:
-            dists.append(dist_m)
-    return dists
+        dists.append(dist_m)
+    return sorted(dists)
 
 
 def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInstance]:
     """Contour bars on the sloped face, parallel to the mesh bars.
 
     A Y mesh gets Y-running contour bars on the x=min/x=max slope faces; an X
-    mesh gets X-running ones on the y=min/y=max faces. Rows continue the mesh
-    bar grid across the slope: the first row sits one mesh spacing from the
-    outermost flat bar (edge gap + cover on the top face, then down the slope
-    face), then every spacing down the face. Row s sits at
+    mesh gets X-running ones on the y=min/y=max faces. Rows are anchored at
+    the toe and step up the face at the mesh spacing (see
+    `_contour_row_dists_m`), so the slope grid reaches the base edge with
+    cover. Row s sits at
     z = thickness - s*delta_t and its cross-section is
     inset_polygon(base, run*(1-s) + cover*L/delta_t), so the perpendicular
     cover to the inclined face equals the mesh cover exactly. The bar of a
