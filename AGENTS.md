@@ -102,6 +102,11 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   awaited by `boot()`). On this machine chromium needs
   `--enable-unsafe-webgpu` for WebGPU, and the three.js CDN import needs
   network.
+- 3D edges are built as rings + band seams: one ring per band boundary
+  (bottom, `slope_start_m` when set, top face) and a seam at every matching
+  outline vertex between consecutive rings. That is what draws the vertical
+  corner edges of a flat slab and the hips of a sloped one — gating the seams
+  on `slope_run_m` (as an earlier version did) leaves flat slabs edgeless.
 - 3D gestures follow VTK's trackball mapping, because that is what the
   desktop viewport does: left drag rotates, middle drag (or shift + left)
   pans the focal point, right drag dollies by drag distance / canvas height,

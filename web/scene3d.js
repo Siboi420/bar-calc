@@ -166,23 +166,31 @@ export class Scene3D {
     const base = data.slab.points;
     const top = data.slab.top_points;
     const t = data.slab.thickness_m;
+    const startM = data.slab.slope_start_m;
     const edges = [];
+    const v = (p, y) => new THREE.Vector3(p[0], y, -p[1]);
     const addRing = (points, y) => {
       points.forEach((p, i) => {
         const q = points[(i + 1) % points.length];
-        edges.push(new THREE.Vector3(p[0], y, -p[1]), new THREE.Vector3(q[0], y, -q[1]));
+        edges.push(v(p, y), v(q, y));
       });
     };
-    addRing(base, 0);
-    addRing(top, t);
-    if (data.slab.slope_run_m) {
-      base.forEach((p, i) => {
-        const q = top[i] ?? top[0];
-        edges.push(new THREE.Vector3(p[0], 0, -p[1]), new THREE.Vector3(q[0], t, -q[1]));
+    // One ring per band boundary: bottom, the straight band's top (partial
+    // slope), and the top face. Consecutive rings are joined at matching
+    // vertices — those are the vertical corner edges of a flat slab and the
+    // hips of a sloped one, so every outline vertex gets its edge.
+    const rings = [{ points: base, y: 0 }];
+    if (startM) rings.push({ points: base, y: startM });
+    rings.push({ points: top, y: t });
+    for (const ring of rings) addRing(ring.points, ring.y);
+    for (let i = 1; i < rings.length; i++) {
+      const lower = rings[i - 1];
+      const upper = rings[i];
+      lower.points.forEach((p, index) => {
+        const q = upper.points[index] ?? upper.points[0];
+        edges.push(v(p, lower.y), v(q, upper.y));
       });
     }
-    const startM = data.slab.slope_start_m;
-    if (startM) addRing(base, startM);
     lines(edges, EDGE_COLOUR, 2);
 
     const byColour = new Map();
