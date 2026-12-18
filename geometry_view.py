@@ -48,9 +48,9 @@ from shapely.geometry import Polygon
 
 from calc import inset_polygon
 from model import Slab
+from shapes import GRID_M, circle_points, template_points
 from units import m_to_mm, mm_to_m
 
-GRID_M = 0.100        # 100 mm snap grid (invisible logic; the grid is not drawn)
 MIN_VERTICES = 3
 ZOOM_STEP = 1.2       # wheel zoom factor per notch
 ZOOM_MIN = 0.05       # cumulative-zoom clamp bounds (relative to base/fit view)
@@ -80,35 +80,6 @@ def snap(p: tuple[float, float]) -> tuple[float, float]:
     )
 
 
-def circle_points(cx: float, cy: float, radius_m: float) -> list[tuple[float, float]]:
-    """Approximate a circle as a CCW polygon with chords <= GRID_M, so the
-    outline stays on the 100 mm snap grid (segment count grows with radius)."""
-    n = max(24, math.ceil(2.0 * math.pi * radius_m / GRID_M))
-    return [(cx + radius_m * math.cos(2.0 * math.pi * i / n),
-             cy + radius_m * math.sin(2.0 * math.pi * i / n)) for i in range(n)]
-
-
-def template_points(shape: str, dims: dict[str, float]) -> list[tuple[float, float]]:
-    """Footing template outlines in metres, centred on the origin, CCW.
-
-    Square/Circle: one width/diameter; Triangle: base b + length l;
-    Trapezoid: top b + bottom B + length l (the reference diagram shapes).
-    """
-    if shape == "Square":
-        h = dims["b"] / 2.0
-        return [(-h, -h), (h, -h), (h, h), (-h, h)]
-    if shape == "Circle":
-        return circle_points(0.0, 0.0, dims["d"] / 2.0)
-    if shape == "Triangle":
-        return [(-dims["b"] / 2.0, -dims["l"] / 2.0),
-                (dims["b"] / 2.0, -dims["l"] / 2.0),
-                (0.0, dims["l"] / 2.0)]
-    if shape == "Trapezoid":
-        return [(-dims["B"] / 2.0, -dims["l"] / 2.0),
-                (dims["B"] / 2.0, -dims["l"] / 2.0),
-                (dims["b"] / 2.0, dims["l"] / 2.0),
-                (-dims["b"] / 2.0, dims["l"] / 2.0)]
-    raise ValueError(f"Unknown template shape {shape!r}")
 
 
 class VertexDialog(QDialog):

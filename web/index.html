@@ -4,56 +4,160 @@
 <meta charset="utf-8">
 <title>bar-calc — RC rebar take-off</title>
 <style>
-  :root { color-scheme: dark; }
+  :root { color-scheme: dark; --line: #26262c; --bg: #0b0b0d; --panel: #131317; --accent: #00ff3c; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; background: #0b0b0d; color: #e6e6e6; }
-  header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #222; }
-  header h1 { font-size: 14px; font-weight: 600; margin: 0 12px 0 0; }
+  body { margin: 0; font: 13px/1.45 system-ui, sans-serif; background: var(--bg); color: #e6e6e6; }
+  button, select, input[type=number], input[type=text] {
+    background: #1a1a20; color: #e6e6e6; border: 1px solid #33333c; border-radius: 5px;
+    padding: 3px 7px; font: inherit; }
+  button { cursor: pointer; }
+  button:hover { background: #24242c; }
+  button.active { border-color: var(--accent); color: var(--accent); }
+  input[type=color] { width: 26px; height: 22px; padding: 0; border: 1px solid #33333c; background: none; }
+  header { display: flex; gap: 6px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 13px; margin: 0 10px 0 0; font-weight: 600; letter-spacing: .02em; }
   header .sp { flex: 1; }
-  #backend { padding: 2px 8px; border-radius: 10px; background: #233; color: #9fd; font-size: 12px; }
-  #backend.webgl { background: #332; color: #fd9; }
-  main { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto; height: calc(100vh - 44px); }
-  #stage { position: relative; grid-row: 1; grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; }
-  #plan, #scene { width: 100%; height: 100%; display: block; background: #000; }
-  #plan { cursor: crosshair; }
-  aside { grid-column: 1 / -1; height: 34vh; overflow: auto; border-top: 1px solid #222; padding: 8px 12px; }
+  #status { color: #8a8f98; font-size: 12px; }
+  #status.err { color: #ff8080; }
+  #backend { padding: 1px 8px; border-radius: 10px; background: #1d3a2a; color: #7fe3a3; font-size: 11px; }
+  #backend.webgl { background: #3a3520; color: #e3c97f; }
+  main { display: grid; grid-template-columns: 1fr 420px; height: calc(100vh - 40px); }
+  .pane { display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line); }
+  .pane.right { border-right: none; border-left: 1px solid var(--line); }
+  .tabs { display: flex; gap: 2px; padding: 5px 6px 0; border-bottom: 1px solid var(--line); }
+  .tabs button { border-radius: 5px 5px 0 0; border-bottom: none; background: none; color: #9aa0a8; }
+  .tabs button.active { background: var(--panel); color: #fff; border-color: #33333c; }
+  .view { flex: 1; position: relative; min-height: 0; display: none; }
+  .view.active { display: block; }
+  #view-geometry.active, #view-view3d.active { display: flex; flex-direction: column; }
+  .canvas-wrap { position: relative; flex: 1; min-height: 0; }
+  .canvas-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; background: #000; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .row label { color: #9aa0a8; display: inline-flex; gap: 4px; align-items: center; }
+  .row input[type=number] { width: 72px; }
+  .scroll { overflow: auto; flex: 1; min-height: 0; }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-  th, td { text-align: right; padding: 3px 8px; border-bottom: 1px solid #1c1c1c; }
+  th, td { text-align: right; padding: 3px 8px; border-bottom: 1px solid #1a1a20; white-space: nowrap; }
   th:first-child, td:first-child { text-align: left; }
-  th { color: #9aa; font-weight: 500; }
-  tfoot td { color: #cfe; font-weight: 600; }
-  button { background: #1a1a1f; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-  button:hover { background: #24242b; }
-  label { display: inline-flex; gap: 6px; align-items: center; color: #aab; }
-  #err { color: #f88; }
+  th { color: #9aa0a8; font-weight: 500; position: sticky; top: 0; background: var(--panel); }
+  tfoot td { font-weight: 600; color: #cfe; }
+  .mesh { border-bottom: 1px solid var(--line); padding: 7px 8px; }
+  .mesh-head { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .mesh-head strong { font-size: 12px; color: #cfd3da; }
+  .mesh-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px 10px; }
+  .mesh-grid label { display: flex; justify-content: space-between; gap: 6px; color: #8f959f; font-size: 12px; }
+  .mesh-grid input, .mesh-grid select { width: 96px; }
+  .hint { color: #6f757e; font-size: 11px; padding: 6px 8px; }
+  .vertex-table { max-height: 170px; }
+  dialog { background: var(--panel); color: #e6e6e6; border: 1px solid #33333c; border-radius: 8px; padding: 14px; }
+  dialog::backdrop { background: #000a; }
+  .dlg-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  .dlg-row label { width: 90px; color: #9aa0a8; }
+  #cutRow { display: none; }
+  #cutRow.on { display: flex; }
 </style>
 </head>
 <body>
 <header>
   <h1>bar-calc</h1>
-  <label>Project <input id="file" type="file" accept=".json" hidden>
-    <button id="load">Load JSON…</button></label>
-  <button id="reset">Case-1 sample</button>
-  <span id="err"></span>
+  <button id="btnNew">New</button>
+  <button id="btnOpen">Open…</button>
+  <button id="btnSave">Save</button>
+  <button id="btnIfc">Import IFC…</button>
+  <span id="status"></span>
   <span class="sp"></span>
-  <span id="backend">renderer…</span>
+  <span id="backend">starting…</span>
 </header>
+
 <main>
-  <div id="stage">
-    <canvas id="plan"></canvas>
-    <canvas id="scene"></canvas>
-  </div>
-  <aside>
-    <table>
-      <thead><tr>
-        <th>Mark</th><th>Bar</th><th>Ø (mm)</th><th>Cut length (m)</th>
-        <th>Qty</th><th>Total length (m)</th><th>Weight (kg)</th>
-      </tr></thead>
-      <tbody id="rows"></tbody>
-      <tfoot id="totals"></tfoot>
-    </table>
-  </aside>
+  <section class="pane left">
+    <div class="tabs" id="leftTabs">
+      <button data-view="geometry" class="active">Geometry</button>
+      <button data-view="view3d">3D</button>
+    </div>
+
+    <div class="view active" id="view-geometry">
+      <div class="row" id="geomToolbar">
+        <button id="btnDraw" title="Click empty space to start a new outline">Draw</button>
+        <button id="btnCircle" title="Click the centre, then click to place the radius">Circle</button>
+        <button id="btnTemplate">Template…</button>
+        <button id="btnUndo" title="Ctrl+Z">Undo</button>
+        <button id="btnFit" title="F">Fit</button>
+        <label>t <input type="number" id="pThickness" step="10" min="20"> mm</label>
+        <label>cover B <input type="number" id="pCoverB" step="5" min="0"> mm</label>
+        <label>cover T <input type="number" id="pCoverT" step="5" min="0"> mm</label>
+        <label>Slope run <input type="number" id="pSlopeRun" step="50" min="0"> mm</label>
+        <label>Slope start <input type="number" id="pSlopeStart" step="50" min="0"> mm</label>
+      </div>
+      <div class="canvas-wrap"><canvas id="plan"></canvas></div>
+      <div class="scroll vertex-table"><table>
+        <thead><tr><th>#</th><th>X (mm)</th><th>Y (mm)</th></tr></thead>
+        <tbody id="vertexRows"></tbody>
+      </table></div>
+    </div>
+
+    <div class="view" id="view-view3d">
+      <div class="row" id="meshToggles"></div>
+      <div class="row">
+        <label>Cut
+          <select id="cutAxis"><option value="0">Off</option><option value="1">X</option><option value="2">Y</option></select>
+        </label>
+        <input type="range" id="cutSlider" min="0" max="100" value="100" style="flex:1">
+        <button id="btnResetView">Reset view</button>
+      </div>
+      <div class="canvas-wrap"><canvas id="scene"></canvas></div>
+    </div>
+  </section>
+
+  <section class="pane right">
+    <div class="tabs" id="rightTabs">
+      <button data-view="reinf" class="active">Reinforcement</button>
+      <button data-view="results">Results</button>
+    </div>
+
+    <div class="view active" id="view-reinf" style="display:flex;flex-direction:column">
+      <div class="row"><button id="btnAddMesh">Add mesh</button>
+        <span class="hint" style="padding:0">Bars run in the mesh direction.</span></div>
+      <div class="scroll" id="meshList"></div>
+    </div>
+
+    <div class="view" id="view-results" style="display:flex;flex-direction:column">
+      <div class="row">
+        <button id="btnCsv">Export CSV</button>
+        <button id="btnXlsx">Export XLSX</button>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>Mark</th><th>Bar</th><th>Ø</th><th>Cut (m)</th><th>Qty</th>
+          <th>Total len (m)</th><th>Weight (kg)</th></tr></thead>
+        <tbody id="resultRows"></tbody>
+        <tfoot id="resultTotals"></tfoot>
+      </table></div>
+    </div>
+  </section>
 </main>
+
+<dialog id="templateDlg">
+  <form method="dialog">
+    <div class="dlg-row"><label>Shape</label>
+      <select id="tplShape">
+        <option>Square</option><option>Circle</option><option>Triangle</option><option>Trapezoid</option>
+      </select></div>
+    <div class="dlg-row" data-for="Square Circle"><label>Width b</label>
+      <input type="number" id="tplB" value="2000" step="100"> mm</div>
+    <div class="dlg-row" data-for="Triangle Trapezoid"><label>Top b</label>
+      <input type="number" id="tplBt" value="1000" step="100"> mm</div>
+    <div class="dlg-row" data-for="Trapezoid"><label>Bottom B</label>
+      <input type="number" id="tplBB" value="2000" step="100"> mm</div>
+    <div class="dlg-row" data-for="Triangle Trapezoid"><label>Length l</label>
+      <input type="number" id="tplL" value="2000" step="100"> mm</div>
+    <div class="dlg-row"><span class="sp"></span>
+      <button value="cancel">Cancel</button><button value="ok" id="tplOk">Apply</button></div>
+  </form>
+</dialog>
+<input type="file" id="fileProject" accept=".json" hidden>
+<input type="file" id="fileIfc" accept=".ifc" hidden>
+
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.180.0/build/three.webgpu.js" } }
 </script>

@@ -8,8 +8,8 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 
 - Python env: `.venv/bin/python` (3.12). Never system python.
 - CLI (Case-1 acceptance take-off): `.venv/bin/python cli.py`
-- Browser UI: `.venv/bin/python serve.py` → http://127.0.0.1:8000 (see
-  "Browser front end" below; the Python core stays the only calculation).
+- Browser app (full feature set, no install): `.venv/bin/python serve.py`
+  → http://127.0.0.1:8000 (see "Browser app" below).
 - GUI: `.venv/bin/python main_window.py` (native Wayland). NVIDIA open
   kernel module (620.x) + Wayland spams `eglSwapBuffers failed with
   0x3003` (known driver-side issue, KDE bko#480800 / NVIDIA #784) while
@@ -66,28 +66,50 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
 | export.py | CSV/XLSX writers (openpyxl) |
 | main_window.py | QMainWindow: horizontal QSplitter — left QTabWidget (Geometry, 3D), right QTabWidget (Reinforcement, Results, ~1/4 of window width by default, stretch 3:1); File menu; 3D scene rebuild deferred until the 3D tab (in the LEFT panel) is shown — `_recalculate` checks `_left_tabs.currentWidget() is view_3d` |
 | cli.py | CLI entry + `case1_inputs()` shared with tests |
-| serve.py | Browser front end server (stdlib http.server): serves web/ and the JSON API (`GET /api/default`, `POST /api/calc`); reuses `project_io.parse_project` for payloads |
-| web/index.html, web/app.js | The browser page: 2D plan on Canvas2D, 3D in WebGPU (three.js WebGPURenderer from unpkg), schedule table |
+| serve.py | Static server for the browser app (stdlib http.server): web/ as the document root plus `/core/<module>.py` for the whitelist in `CORE_MODULES` |
+| web/index.html, web/app.js | Browser app: geometry canvas (Canvas2D), mesh forms, schedule, file IO; talks to the Python core through web/worker.js |
+| web/scene3d.js | 3D viewport in the browser: three.js WebGPURenderer (WebGL2 fallback), green edges + per-mesh bar lines, mesh visibility, cut plane, reset view |
+| web/worker.js | Pyodide worker: loads shapely, the core modules and `web_api`, answers `{id, command, args}` |
+| web_api.py | The browser's only Python entry point (`handle_json`): default/calc/save/csv/xlsx/ifc/template commands, JSON in and out |
+| ifc_lite.py | ifcopenshell-free IFC slab reader (STEP text + extruded area solid), used by the browser |
+| shapes.py | Qt-free outline maths shared by both front ends: `GRID_M`, `circle_points`, `template_points` |
 
-## Browser front end
+## Browser app
 
-- Run: `.venv/bin/python serve.py`, open http://127.0.0.1:8000. Nothing is
-  ported to JS: `calc.py` computes the take-off server-side and `serve.py`
-  serialises it (bars carry `polyline_m` + colour, plus the slab outline and
-  its reduced `top_points` so the page can draw the slope edges).
-- API contract: `GET /api/default` = the Case-1 sample; `POST /api/calc`
-  accepts a project-file payload (project_io v1-v7) or a bare
-  `{slab, meshes}`; invalid input answers 400 with `{"error": ...}`.
-- `project_io.parse_project(payload)` is the shared decoder (load_project
-  delegates to it) — don't write payload mapping twice, and don't hand the
-  server a temp file.
-- 3D ignored nothing: three.js `WebGPURenderer` renders with WebGPU when the
-  browser has it, else WebGL2 (`forceWebGL`), else the badge says
-  "no 3D (GPU unavailable)" and the plan + schedule still work. On this
-  machine chromium needs `--enable-unsafe-webgpu` (navigator.gpu is absent
-  without it); the CDN import needs network access.
-- Geometry editing is NOT ported: the page loads a project JSON or the
-  Case-1 sample and renders it. Editing lives in the desktop app.
+- Runs the SAME calculation code in the browser: `web/worker.js` boots Pyodide
+  (0.28.2 from jsDelivr), loads shapely, writes the core modules
+  (`serve.CORE_MODULES`) into the MEMFS and calls `web_api.handle_json`. No
+  calculation is reimplemented in JavaScript — keep it that way.
+- Why JSON at the boundary: Pyodide turns a JS `null` into `JsNull`, not
+  `None`, so proxy conversion broke `parse_project` on a flat slab. `handle_json`
+  is JSON in / JSON out and `worker.js` does `JSON.stringify`/`parse`.
+- Commands: `default` (Case-1 sample), `calc`, `save` (project-file text),
+  `csv`, `xlsx` (openpyxl via micropip, bytes back), `ifc`, `template`.
+- `ifc_lite.py` replaces ifcopenshell in the browser (it cannot run in WASM).
+  It reads STEP text and covers an IfcSlab whose representation holds an
+  IfcExtrudedAreaSolid with a polyline/composite or rectangle profile, placed
+  by the extrusion Position + ObjectPlacement. Rect profiles are
+  corner-anchored at their Position, matching `ifc_import._profile_points_xy`
+  — the two readers must agree on `samples/slab.ifc`
+  (`test_ifc_lite_matches_ifcopenshell_on_the_sample`). Anything else is
+  refused with the element named; the desktop app keeps ifcopenshell.
+- Outline maths lives in `shapes.py` (no Qt): the desktop canvas imports
+  `GRID_M`, `circle_points`, `template_points` from it and so does `web_api`,
+  so a circle or a template is one implementation, not two.
+- 3D: `WebGPURenderer` with `forceWebGL` when `navigator.gpu` is missing; if
+  even WebGL2 fails the badge says "no 3D (GPU unavailable)" and the plan plus
+  the schedule keep working (3D init must never block loading — it is not
+  awaited by `boot()`). On this machine chromium needs
+  `--enable-unsafe-webgpu` for WebGPU, and the three.js CDN import needs
+  network.
+- UI mirrors the desktop: left tabs Geometry (draw / circle / template / undo /
+  fit, t + covers + slope spins, vertex table) and 3D (mesh toggles, cut
+  axis + slider, reset view); right tabs Reinforcement (bar, direction, mode,
+  spacing or count, cover, side, layer, hook + hook len, bend 2 + len, extend,
+  laps, colour, add/remove) and Results (schedule, CSV, XLSX).
+- Edits recalculate through the worker on every change; `payload()` builds the
+  project shape from the UI state, so the browser and the desktop files are
+  the same format.
 
 ## Conventions
 
