@@ -187,7 +187,9 @@ def _contour_row_dists_m(slab: Slab, mesh: Mesh, face_len_m: float) -> list[floa
     return sorted(dists)
 
 
-def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInstance]:
+def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int,
+                        lap_coefficient_db: float = DEFAULT_LAP_COEFFICIENT_DB,
+                        ) -> list[BarInstance]:
     """Contour bars on the sloped face, parallel to the mesh bars.
 
     A Y mesh gets Y-running contour bars on the x=min/x=max slope faces; an X
@@ -200,8 +202,10 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInst
     cover to the inclined face equals the mesh cover exactly. The bar of a
     row is the extreme boundary edge on that cross-section, extended at both
     ends along its own line to the base outline (legs down the adjacent
-    sloped faces, like the wrap legs, so the bar spans the full depth). No
-    hooks, extensions or laps.
+    sloped faces, like the wrap legs, so the bar spans the full depth).
+    Extension, hooks and the second bend attach at the leg ends exactly as
+    on a wrapped flat bar (`_bar_polyline_m` / `_cutting_length_m`), so a
+    bent mesh bends its slope bars too.
     """
     z_end_m = slab.slope_start_m or 0.0
     base_boundary = cast(LineString, Polygon(slab.points_m).boundary)
@@ -211,6 +215,7 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInst
     delta_t = slab.thickness_m - (slab.slope_start_m or 0.0)
     face_len_m = math.hypot(run_m, delta_t)
     cover_m = _mesh_cover_m(slab, mesh)
+    db_m = mm_to_m(mesh.bar_type.diameter_mm)
     # Perpendicular cover -> horizontal offset (exact for the inclined face).
     cover_h_m = cover_m * face_len_m / delta_t
 
@@ -244,20 +249,23 @@ def _slope_contour_bars(slab: Slab, mesh: Mesh, mesh_index: int) -> list[BarInst
                                        z_end_m, reach_m)
                 leg_b = _contour_leg_m((x1, y1), (x0, y0), base_boundary,
                                        z_end_m, reach_m)
-                length_m = (chord_m
-                            + math.dist((x0, y0, z_m), leg_a)
-                            + math.dist((x1, y1, z_m), leg_b))
+                legs_m = (math.dist((x0, y0, z_m), leg_a)
+                          + math.dist((x1, y1, z_m), leg_b))
+                cut_len_m = _cutting_length_m(chord_m, mesh, db_m,
+                                              lap_coefficient_db) + legs_m
                 instances.append(BarInstance(
                     mark="",  # filled after schedule grouping
                     mesh_index=mesh_index,
                     direction=mesh.direction,
                     bar_type=mesh.bar_type,
                     centreline_m=((x0, y0), (x1, y1)),
-                    polyline_m=(leg_a, (x0, y0, z_m), (x1, y1, z_m), leg_b),
+                    polyline_m=_bar_polyline_m((x0, y0), (x1, y1), z_m, mesh,
+                                               db_m, leg_a, leg_b),
                     z_m=z_m,
-                    plan_length_m=length_m,
-                    cutting_length_m=length_m,
-                    weight_kg=length_m * mesh.bar_type.unit_mass,
+                    plan_length_m=(chord_m + 2.0 * mesh.extend_into_support_m
+                                   + legs_m),
+                    cutting_length_m=cut_len_m,
+                    weight_kg=cut_len_m * mesh.bar_type.unit_mass,
                 ))
     return instances
 
@@ -402,9 +410,9 @@ def _hook_endpoint_m(ex: float, ey: float, out_x: float, out_y: float,
                      s_z: float) -> tuple[float, float, float]:
     """End point of a hook leg bent at angle_deg from the bar end (ex, ey).
 
-    The leg direction is cos(θ)·outward + sin(θ)·ŝ (hooks bend into the slab:
-    ŝ = +z for bottom meshes, −z for top). 180° return legs are offset by 1 db
-    along ŝ so they stay visible next to the bar axis.
+    The leg direction is cos(θ)·outward + sin(θ)·ŝ, ŝ being the into-slab
+    direction at that end (see `_bar_polyline_m`). 180° return legs are offset
+    by 1 db along ŝ so they stay visible next to the bar axis.
     """
     if angle_deg == 180:
         z_m += s_z * db_m
@@ -432,7 +440,10 @@ def _bar_polyline_m(seg_start: Point, seg_end: Point, z_m: float,
     dx, dy = seg_end[0] - seg_start[0], seg_end[1] - seg_start[1]
     length = math.hypot(dx, dy)
     ux, uy = dx / length, dy / length
-    s_z = 1.0 if mesh.layer_side == "bottom" else -1.0
+    # Into-slab direction: away from a flat face (+z for bottom, -z for top),
+    # but a slope-attached end sits on the inclined face, whose inward normal
+    # points UP — so its hooks bend up into the concrete, not below the base.
+    s_z = 1.0 if mesh.layer_side == "bottom" or wrap_a is not None else -1.0
     ext = mesh.extend_into_support_m
     if wrap_a is None or wrap_b is None:
         a = (seg_start[0] - ux * ext, seg_start[1] - uy * ext, z_m)
@@ -580,7 +591,8 @@ def calculate_bars(slab: Slab, meshes: list[Mesh], lap_coefficient_db: float = D
         # Contour bars on the sloped face: down-slope legs + contour rows
         # give the slope a full bar grid (top meshes only).
         if slab.slope_run_m and mesh.layer_side == "top":
-            for inst in _slope_contour_bars(slab, mesh, mesh_index):
+            for inst in _slope_contour_bars(slab, mesh, mesh_index,
+                                            lap_coefficient_db):
                 instances.append(inst)
                 mesh_length_m += inst.cutting_length_m
                 mesh_weight_kg += inst.weight_kg

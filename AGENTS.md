@@ -245,15 +245,20 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   Wrapped plain bars draw as 3 cells, hooked as 5
   (`test_wrapped_bars_render_expected_cells`); leg ends land on the base
   outline (`test_slope_wrap_legs_land_on_base_outline`, L-shaped outline).
+  Hooks/bends and the extension attach at the LEG ends; the into-slab
+  direction there is UP (`_bar_polyline_m` forces `s_z = +1` whenever a wrap
+  leg is present — the inclined face's inward normal points up, so a hook must
+  not bend below the base outline, unlike a flat top bar which bends down).
 - Slope contour bars (`calc._slope_contour_bars`): every top mesh on a sloped
   slab also grows contour bars ON the sloped face, parallel to the mesh bars:
   a Y mesh gets Y-running bars on the x=min/x=max slope faces, an X mesh gets
-  X-running bars on the y=min/y=max faces. Rows continue the mesh bar grid on
-  the unrolled surface: first row at `dist = spacing − edge_m + cover·run/Δt`
-  from the top-face edge (`edge_m` = cover + the mesh's own edge gap on the
-  top face, the `cover·run/Δt` term undoes the horizontal shift of the
-  perpendicular cover offset), then every `spacing` down the face — so the row
-  nearest the top face is not squeezed against the outermost flat bar. Row s
+  X-running bars on the y=min/y=max faces. Rows are anchored at the toe
+  (`_contour_row_dists_m`): the last row sits one perpendicular cover clear of
+  the base edge (horizontal offset cover·run/Δt) and rows step up-slope at the
+  mesh spacing, stopping clear of the top face's cover zone — so the slope grid
+  reaches the edge with cover instead of a spacing short. Rows are dropped
+  where the sloped face is too short (few rows when `slope_start_m` nears the
+  thickness; wrap legs still draw). Row s
   sits at z = thickness − s·Δt and its cross-section is
   `inset_polygon(base, run·(1−s) + cover·L_face/Δt)` — the horizontal cover
   offset is the exact perpendicular→horizontal conversion, so the true
@@ -262,8 +267,11 @@ calculation core is pure Python (shapely + numpy) and CLI-testable.
   extreme edge, running the mesh direction), extended at both ends along its
   own line to the base outline (`_contour_leg_m`, legs down the adjacent
   sloped faces to `slope_start_m or 0`), so it spans the full slab depth like
-  the wrap legs and draws as a 4-point polyline (leg → chord → leg). No hooks,
-  extensions or laps; leg lengths count in plan AND cutting length. They share
+  the wrap legs. Extension, hooks and the second bend attach at the LEG ends
+  via the same `_bar_polyline_m` / `_cutting_length_m` used by wrapped flat
+  bars — a bent mesh bends its slope bars too (plain: 4-point polyline, hooked:
+  6-point, hooked+bend2: 8-point). Leg lengths count in plan AND cutting
+  length. They share
   the parent `mesh_index` (mesh colour + subtotal) and form separate schedule
   marks by their distinct lengths. `slope_start_m` shortens the face (Δt) and
   the leg end z. Bottom meshes get none. Asserted by `test_slope_contour_*`.

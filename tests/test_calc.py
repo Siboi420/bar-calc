@@ -564,6 +564,37 @@ def test_slope_contour_partial_slope_shortens_face() -> None:
     assert min(i.z_m for i in pc) > min(i.z_m for i in fc)
 
 
+def test_slope_contour_bars_take_hooks() -> None:
+    """The slope bars of a hooked mesh are bent like the flat ones: each
+    contour bar grows a hook leg at both ends and the cutting length gains
+    2*(leg - bend deduction)."""
+    slab = Slab(points_m=list(RECTANGLE_M), thickness_m=0.30,
+                cover_bottom_m=0.05, cover_top_m=0.025, slope_run_m=0.6)
+    d10 = BarType(name="D10", diameter_mm=10.0)
+    plain = _slope_contour_bars(
+        slab, Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                   layer_side="top"), 0)
+    hooked = _slope_contour_bars(
+        slab, Mesh(direction="X", bar_type=d10, spacing_m=0.150,
+                   layer_side="top", hook_angle_deg=90), 0)
+    assert len(plain) == len(hooked) > 0
+    db_m, leg_m = 0.010, 12.0 * 0.010
+    per_end = leg_m - 2.0 * db_m
+    for p, h in zip(plain, hooked, strict=True):
+        assert p.centreline_m == h.centreline_m
+        assert len(p.polyline_m) == 4 and len(h.polyline_m) == 6
+        assert h.cutting_length_m == pytest.approx(
+            p.cutting_length_m + 2.0 * per_end)
+        # Hook legs attach at the slope-bottom ends and bend UP into the
+        # concrete (the inclined face's inward normal points up), never below
+        # the base outline.
+        for hook, leg in ((h.polyline_m[0], h.polyline_m[1]),
+                          (h.polyline_m[-1], h.polyline_m[-2])):
+            assert hook[0] == pytest.approx(leg[0], abs=1e-9)
+            assert hook[1] == pytest.approx(leg[1], abs=1e-9)
+            assert hook[2] > leg[2] + 1e-3
+
+
 def test_slope_contour_only_on_termination_faces() -> None:
     """A single X top mesh gets X-running contour bars on exactly its two
     flanking faces (y=min/y=max), mirror-symmetric about y = 2; a bottom
