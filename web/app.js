@@ -570,11 +570,14 @@ function renderMeshes() {
 
   const toggles = document.getElementById('meshToggles');
   toggles.replaceChildren();
+  // an empty visibility set means "not initialised yet": show everything, so
+  // the checkboxes never claim a mesh is visible while nothing renders
+  if (scene3d.meshVisible.size === 0) scene3d.showAllMeshes(state.meshes.length);
   state.meshes.forEach((mesh, index) => {
     const label = document.createElement('label');
     const box = document.createElement('input');
     box.type = 'checkbox';
-    box.checked = scene3d.meshVisible.has(index) || scene3d.meshVisible.size === 0;
+    box.checked = scene3d.meshVisible.has(index);
     box.addEventListener('change', () => scene3d.setMeshVisibility(index, box.checked));
     label.append(box, document.createTextNode(`Mesh ${index + 1} (${mesh.direction})`));
     toggles.append(label);
